@@ -477,7 +477,7 @@
           '<button type="button" class="photo-drop" id="capPhotoBtn">' +
             '<span class="photo-ico">📷</span>' +
             '<span class="photo-lbl">صوّر الفاتورة</span>' +
-            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر في المحضر</span>' +
+            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر بجانبه في القائمة</span>' +
           '</button>' +
         '</div>' +
       '</div>' +
@@ -511,7 +511,7 @@
           ui.capturePhoto = null;
           $('capPhotoBox').innerHTML = '<button type="button" class="photo-drop" id="capPhotoBtn">' +
             '<span class="photo-ico">📷</span><span class="photo-lbl">صوّر الفاتورة</span>' +
-            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر في المحضر</span></button>';
+            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر بجانبه في القائمة</span></button>';
           $('capPhotoBtn').onclick = function () { $('capPhotoInput').click(); };
         };
         toast('الصورة جاهزة (' + Math.round(dataUrl.length / 1024) + ' كيلوبايت)');
