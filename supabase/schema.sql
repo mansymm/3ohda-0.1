@@ -16,6 +16,8 @@ create table if not exists public.advances (
   opened_at   timestamptz not null,
   closed_at   timestamptz,
   closed_by   text,
+  holder      text not null default '',
+  approver    text not null default '',
   deleted_at  timestamptz,
   updated_at  timestamptz not null default now(),
   client_id   text not null default ''
@@ -30,6 +32,10 @@ create table if not exists public.purchases (
   category    text not null default 'أخرى',
   created_at  timestamptz not null,
   photo       text,
+  approved_at timestamptz,
+  approved_by text,
+  approval_note text,
+  approval_state text,
   deleted_at  timestamptz,
   updated_at  timestamptz not null default now(),
   client_id   text not null default ''

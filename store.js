@@ -126,6 +126,8 @@
         t.note = str(t.note);
       });
       a.closedBy = a.closedBy || null;
+      a.holder = str(a.holder);
+      a.approver = str(a.approver);
       a.purchases = Array.isArray(a.purchases) ? a.purchases : [];
       a.purchases.forEach(function (p) {
         p.name = str(p.name);
@@ -133,6 +135,10 @@
         p.category = str(p.category) || 'أخرى';
         p.createdAt = p.createdAt || nowISO();
         p.photo = p.photo || null;
+        p.approvalState = p.approvalState || null;
+        p.approvedBy = p.approvedBy || null;
+        p.approvedAt = p.approvedAt || null;
+        p.approvalNote = p.approvalNote || null;
       });
     });
     return DB;
@@ -247,6 +253,8 @@
       amount: amount,
       recipient: str(data.recipient),
       project: str(data.project),
+      holder: str(data.holder),
+      approver: str(data.approver),
       openedAt: nowISO(),
       closedAt: null,
       closedBy: null,
@@ -322,6 +330,42 @@
     return { ok: true };
   }
 
+  /* Who may do what. With one account these are names on the paper trail; the
+     moment a second person signs in with the approver's address, the approvals
+     screen is theirs to act on. */
+  function pendingApprovals() {
+    var out = [];
+    DB.advances.forEach(function (a) {
+      if (isClosed(a)) return;
+      (a.purchases || []).forEach(function (p) {
+        if (!p.approvalState) out.push({ advance: a, purchase: p });
+      });
+    });
+    return out;
+  }
+
+  function setApproval(advanceId, purchaseId, state, who, note) {
+    var a = advanceById(advanceId);
+    if (!a) return { ok: false, error: 'العهدة غير موجودة' };
+    if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة' };
+    var p = null;
+    a.purchases.forEach(function (x) { if (x.id === purchaseId) p = x; });
+    if (!p) return { ok: false, error: 'الصنف غير موجود' };
+    var before = { s: p.approvalState, by: p.approvedBy, at: p.approvedAt, note: p.approvalNote };
+    p.approvalState = state;
+    p.approvedBy = str(who) || 'بدون حساب';
+    p.approvedAt = nowISO();
+    p.approvalNote = str(note);
+    var res = save();
+    if (!res.ok) {
+      p.approvalState = before.s; p.approvedBy = before.by; p.approvedAt = before.at; p.approvalNote = before.note;
+      return res;
+    }
+    touch('purchase', p.id, 'upsert');
+    logEvent(state === 'approved' ? 'اعتماد' : 'رفض', 'purchase', p.name);
+    return { ok: true, purchase: p };
+  }
+
   /* A receipt photo, already shrunk by the caller. Adding one later is allowed
      while the advance is open; a closed advance is read-only. */
   function setPurchasePhoto(advanceId, purchaseId, dataUrl) {
@@ -372,7 +416,12 @@
       name: name,
       price: price,
       category: str(data.category) || 'أخرى',
-      createdAt: nowISO()
+      createdAt: nowISO(),
+      photo: null,
+      approvalState: null,
+      approvedBy: null,
+      approvedAt: null,
+      approvalNote: null
     };
     a.purchases.push(p);
     var res = save();
@@ -607,6 +656,8 @@
     deleteTopup: deleteTopup,
     reopenAdvance: reopenAdvance,
     setPurchasePhoto: setPurchasePhoto,
+    setApproval: setApproval,
+    pendingApprovals: pendingApprovals,
     remaining: remaining,
     percentUsed: percentUsed,
     categoryTotals: categoryTotals,

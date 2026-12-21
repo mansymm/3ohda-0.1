@@ -237,6 +237,7 @@
     pill.textContent = closed ? 'مقفولة' : 'مفتوحة';
     pill.className = 'pill' + (closed ? ' off' : '');
 
+    var pending = advance.purchases.filter(function (p) { return !p.approvalState; }).length;
     var html = '';
 
     if (closed) {
@@ -252,6 +253,8 @@
       '<div class="meta-rows">' +
         '<div><span>المستلم</span><b>' + esc(advance.recipient || '—') + '</b></div>' +
         '<div><span>المشروع</span><b>' + esc(advance.project || '—') + '</b></div>' +
+        (advance.holder ? '<div><span>الحامل</span><b>' + esc(advance.holder) + '</b></div>' : '') +
+        (advance.approver ? '<div><span>المعتمد</span><b>' + esc(advance.approver) + '</b></div>' : '') +
         '<div><span>فتحت</span><b>' + dt(advance.openedAt) + '</b></div>' +
         '<div><span>قفلت</span><b>' + (advance.closedAt ? dt(advance.closedAt) : '—') + '</b></div>' +
         (advance.closedAt && advance.closedBy ? '<div><span>قفلها</span><b>' + esc(advance.closedBy) + '</b></div>' : '') +
@@ -261,8 +264,14 @@
 
     var cats = S.categoryTotals(advance);
     if (cats.length) {
-      html += '<div class="chips">' + cats.map(function (c) {
-        return '<span class="chip">' + esc(c.category) + ': ' + money(c.total) + '</span>';
+      html += '<div class="cat-table">' + cats.map(function (c) {
+        var pct = spent > 0 ? Math.round((c.total / spent) * 100) : 0;
+        return '<div class="cat-line">' +
+          '<span class="cat-name">' + esc(c.category) + '</span>' +
+          '<span class="cat-bar"><span style="width:' + pct + '%"></span></span>' +
+          '<span class="cat-amt">' + money(c.total) + '</span>' +
+          '<span class="cat-pct">' + pct + '%</span>' +
+        '</div>';
       }).join('') + '</div>';
     }
     html += '</div>';
@@ -293,7 +302,8 @@
     html += '<div class="card">' +
       '<div class="card-head"><h2>المشتريات (' + advance.purchases.length + ')</h2>' +
         (advance.purchases.length ? '<span class="adv-sub">' + money(spent) + '</span>' : '') +
-      '</div>';
+      '</div>' +
+      (pending ? '<p class="hint pending-hint">' + pending + ' صنف بانتظار الاعتماد</p>' : '');
 
     if (!advance.purchases.length) {
       html += '<p class="empty">لم تُسجَّل مشتريات بعد.</p>';
@@ -310,11 +320,19 @@
           thumb +
           '<div class="purchase-main">' +
             '<div class="purchase-name">' + esc(p.name) + '</div>' +
-            '<div class="purchase-meta">' + esc(p.category) + ' · ' + dt(p.createdAt) + '</div>' +
+            '<div class="purchase-meta">' + esc(p.category) + ' · ' + dt(p.createdAt) +
+              (p.approvalState === 'approved' ? ' · <span class="ap ap-ok">معتمد</span>' :
+               p.approvalState === 'rejected' ? ' · <span class="ap ap-no">مرفوض</span>' :
+               (closed ? '' : ' · <span class="ap ap-wait">بانتظار الاعتماد</span>')) +
+            '</div>' +
           '</div>' +
           '<div class="purchase-side">' +
             '<span class="purchase-price">' + money(p.price) + '</span>' +
             (closed ? '' :
+              (!p.approvalState
+                ? '<button type="button" class="icon-action ok" data-act="approve-purchase" data-id="' + p.id + '" title="اعتماد">✓</button>' +
+                  '<button type="button" class="icon-action del" data-act="reject-purchase" data-id="' + p.id + '" title="رفض">⤫</button>'
+                : '') +
               '<button type="button" class="icon-action" data-act="edit-purchase" data-id="' + p.id + '" title="تعديل">✏️</button>' +
               '<button type="button" class="icon-action del" data-act="del-purchase" data-id="' + p.id + '" title="حذف">✕</button>') +
           '</div>' +
@@ -324,9 +342,10 @@
     html += '</div>';
 
     html += '<div class="actions">' +
-      '<button type="button" class="btn btn-primary" data-act="print">🖨️ طباعة A5</button>' +
-      '<button type="button" class="btn btn-outline" data-act="excel">📥 تنزيل Excel</button>' +
-      '<button type="button" class="btn btn-outline full" data-act="whatsapp">مشاركة واتساب</button>' +
+      '<button type="button" class="btn btn-primary full" data-act="share-pdf">📄 مشاركة البيان PDF</button>' +
+      '<button type="button" class="btn btn-outline" data-act="print">🖨️ طباعة A5</button>' +
+      '<button type="button" class="btn btn-outline" data-act="excel">📥 Excel</button>' +
+      '<button type="button" class="btn btn-outline full" data-act="whatsapp">مشاركة نص على واتساب</button>' +
       (closed
         ? '<button type="button" class="btn btn-outline full" data-act="reopen-advance">إعادة فتح العهدة</button>'
         : '<button type="button" class="btn btn-outline" data-act="add-topup">＋ إضافة مبلغ</button>' +
@@ -574,12 +593,33 @@
   function renderApprovals() {
     var closed = S.closedAdvances();
     var open = S.openAdvances();
+    var pending = S.pendingApprovals ? S.pendingApprovals() : [];
     var html = '';
 
     html += '<div class="card">' +
-      '<div class="card-head"><h2>ما معنى هذه الشاشة؟</h2></div>' +
-      '<p class="hint" style="text-align:right">الموافقات تصبح لها معنى عندما يفتح شخص عهدة ويكون لشخص آخر دور المراجعة قبل القفل. ' +
-      'الآن كل العهد باسم حسابك، فأنت من يفتح ويقفل. عندما نضيف دور المراجع (صاحب العمل يراجع ويسدد، والحامل يسجل) ستظهر هنا طلبات القفل بانتظارك.</p>' +
+      '<div class="card-head"><h2>بانتظار الاعتماد</h2><span class="badge' + (pending.length ? '' : ' badge-muted') + '">' +
+        pending.length + '</span></div>' +
+      (pending.length ? pending.slice(0, 30).map(function (row) {
+        var a = row.advance;
+        var p = row.purchase;
+        return '<div class="ap-row">' +
+          '<div class="ap-main">' +
+            '<div class="ap-title">' + esc(p.name) + ' · ' + money(p.price) + '</div>' +
+            '<div class="ap-meta">عهدة ' + esc(a.no) + ' · ' + esc(p.category) +
+              (a.approver ? ' · المعتمد: ' + esc(a.approver) : '') + ' · ' + dt(p.createdAt) + '</div>' +
+          '</div>' +
+          '<div class="ap-actions">' +
+            '<button type="button" class="icon-action ok" data-act="approve-purchase" data-id="' + p.id + '" data-adv="' + a.id + '" title="اعتماد">✓</button>' +
+            '<button type="button" class="icon-action del" data-act="reject-purchase" data-id="' + p.id + '" data-adv="' + a.id + '" title="رفض">⤫</button>' +
+          '</div>' +
+        '</div>';
+      }).join('') : '<p class="empty">لا شيء بانتظار الاعتماد. كل المصروفات المسجلة معتمدة أو لا تحتاج مراجعة.</p>') +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>الأدوار</h2></div>' +
+      '<p class="hint" style="text-align:right">الحامل هو من يصرف من العهدة، والمعتمد هو من يراجعها قبل القفل. ' +
+      'يُكتب كل منهما عند فتح العهدة، ويظهر على البيان المطبوع. الاعتماد والرفض يسجلان الاسم والوقت في سجل التغييرات.</p>' +
       '</div>';
 
     html += '<div class="card">' +
@@ -677,6 +717,31 @@
           '<span class="bar"><span style="width:' + w + '%"></span></span>' +
           '<span class="bar-val">' + money(byMonth[k]) + '</span></div>';
       }).join('') : '<p class="empty">لا توجد مصروفات بعد.</p>') +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>التصنيف داخل كل عهدة</h2></div>' +
+      (S.DB.advances.filter(function (a) { return (a.purchases || []).length; }).length
+        ? S.DB.advances.filter(function (a) { return (a.purchases || []).length; })
+            .sort(function (a, b) { return String(b.openedAt).localeCompare(String(a.openedAt)); })
+            .slice(0, 8).map(function (a) {
+              var total = S.spent(a);
+              var cats = S.categoryTotals(a);
+              return '<div class="cat-adv">' +
+                '<div class="cat-adv-head"><b>عهدة ' + esc(a.no) + '</b>' +
+                  '<span>' + money(total) + '</span></div>' +
+                cats.map(function (c) {
+                  var pct = total > 0 ? Math.round((c.total / total) * 100) : 0;
+                  return '<div class="cat-line">' +
+                    '<span class="cat-name">' + esc(c.category) + '</span>' +
+                    '<span class="cat-bar"><span style="width:' + pct + '%"></span></span>' +
+                    '<span class="cat-amt">' + money(c.total) + '</span>' +
+                    '<span class="cat-pct">' + pct + '%</span>' +
+                  '</div>';
+                }).join('') +
+              '</div>';
+            }).join('')
+        : '<p class="empty">لا توجد مصروفات بعد.</p>') +
       '</div>';
 
     html += '<div class="card">' +
@@ -816,6 +881,16 @@
             '<label for="newProject">المشروع (اختياري)</label>' +
             '<input type="text" id="newProject" />' +
           '</div>' +
+          '<div class="grid-2">' +
+            '<div class="field">' +
+              '<label for="newHolder">الحامل (من يصرف)</label>' +
+              '<input type="text" id="newHolder" placeholder="اسم أو بريد" />' +
+            '</div>' +
+            '<div class="field">' +
+              '<label for="newApprover">المعتمد (من يراجع)</label>' +
+              '<input type="text" id="newApprover" placeholder="اسم أو بريد" />' +
+            '</div>' +
+          '</div>' +
           '<button type="submit" class="btn btn-primary btn-block">بدء العهدة</button>' +
         '</form>' +
       '</div>'
@@ -828,7 +903,9 @@
       no: $('newNo').value,
       amount: $('newAmount').value,
       recipient: $('newRecipient').value,
-      project: $('newProject').value
+      project: $('newProject').value,
+      holder: ($('newHolder') || {}).value || '',
+      approver: ($('newApprover') || {}).value || ''
     });
     if (!result.ok) { toast(result.error, true); return; }
     closeSheet();
@@ -938,6 +1015,28 @@
     }, 30);
   }
 
+  function approvalFlow(purchaseId, advanceId, state) {
+    var adv = S.advanceById(advanceId || ui.detailId);
+    if (!adv) return;
+    var p = adv.purchases.filter(function (x) { return x.id === purchaseId; })[0];
+    if (!p) return;
+    var session = window.Sync ? Sync.session() : null;
+    var who = session && session.email ? session.email : 'بدون حساب';
+
+    if (state === 'rejected') {
+      var note = window.prompt('سبب الرفض (اختياري)', '');
+      if (note === null) return;
+      var r = S.setApproval(adv.id, purchaseId, 'rejected', who, note);
+      if (!r.ok) { toast(r.error, true); return; }
+      toast('رُفض "' + p.name + '"');
+    } else {
+      var res = S.setApproval(adv.id, purchaseId, 'approved', who, '');
+      if (!res.ok) { toast(res.error, true); return; }
+      toast('اعتُمد "' + p.name + '"');
+    }
+    refresh();
+  }
+
   function addTopupSheet() {
     var advance = S.advanceById(ui.detailId);
     if (!advance) return;
@@ -989,13 +1088,16 @@
   }
 
   function closeAdvanceFlow() {
+    var advanceNow = S.advanceById(ui.detailId);
+    var pend = advanceNow ? advanceNow.purchases.filter(function (p) { return !p.approvalState; }).length : 0;
     var advance = S.advanceById(ui.detailId);
     if (!advance) return;
     var remaining = S.remaining(advance);
     confirmDialog(
       'قفل العهدة',
       'سيتم قفل عهدة رقم ' + advance.no + ' ومنع أي تعديل عليها. المصروف ' + money(S.spent(advance)) +
-        ' والمتبقي ' + money(remaining) + '.',
+        ' والمتبقي ' + money(remaining) + '.' +
+        (pend ? ' ما زال ' + pend + ' صنف بانتظار الاعتماد، ويمكن اعتماده بعد القفل من شاشة الموافقات.' : ''),
       'قفل العهدة',
       false,
       function () {
@@ -1041,7 +1143,8 @@
         '<td class="c-name">' + esc(p.name) + '</td>' +
         '<td class="c-cat">' + esc(p.category) + '</td>' +
         '<td class="c-time">' + dt(p.createdAt) + '</td>' +
-        '<td class="c-price">' + money(p.price) + '</td>' +
+        '<td class="c-price">' + money(p.price) +
+          (p.approvalState === 'rejected' ? ' <span style="color:#b4453f">(مرفوض)</span>' : '') + '</td>' +
       '</tr>';
     }).join('');
 
@@ -1104,7 +1207,9 @@
       '</div>' +
       '<table class="info"><tbody>' +
         '<tr>' +
-          '<td>المستلم: ' + esc(advance.recipient || '—') + '</td>' +
+          '<td>المستلم: ' + esc(advance.recipient || '—') +
+            (advance.holder ? ' — الحامل: ' + esc(advance.holder) : '') +
+            (advance.approver ? ' — المعتمد: ' + esc(advance.approver) : '') + '</td>' +
           '<td>المشروع: ' + esc(advance.project || '—') + '</td>' +
         '</tr>' +
         '<tr>' +
@@ -1134,6 +1239,23 @@
       '<div class="stamp">' + printedAt + '</div>' +
       footerNote +
       '</body></html>';
+  }
+
+  /* One tap produces a PDF file and opens the phone's share sheet, so the
+     statement goes straight into WhatsApp instead of through a printer. */
+  async function shareStatement() {
+    var advance = S.advanceById(ui.detailId);
+    if (!advance) return;
+    if (!window.Statement) { toast('تجهيز الملف غير متاح', true); return; }
+
+    toast('جارٍ تجهيز البيان…');
+    try {
+      var blob = await Statement.build(advance, buildReceiptHtml(advance));
+      var ok = await saveFile(blob, 'عهدة-' + String(advance.no).replace(/[^\w\u0600-\u06FF-]/g, '') + '.pdf');
+      if (ok) toast('البيان جاهز للمشاركة');
+    } catch (err) {
+      toast('تعذر تجهيز الملف، جرّب الطباعة', true);
+    }
   }
 
   async function printReceipt() {
@@ -1422,6 +1544,8 @@
       case 'close-advance': closeAdvanceFlow(); break;
       case 'reopen-advance': reopenFlow(); break;
       case 'add-topup': addTopupSheet(); break;
+      case 'approve-purchase': approvalFlow(id, target.getAttribute('data-adv'), 'approved'); break;
+      case 'reject-purchase': approvalFlow(id, target.getAttribute('data-adv'), 'rejected'); break;
       case 'add-photo': addPhotoFlow(id); break;
       case 'view-photo': {
         var advP = S.advanceById(ui.detailId);
@@ -1431,6 +1555,7 @@
       }
       case 'delete-advance': deleteAdvanceFlow(); break;
       case 'save-capture-close': saveCapture(false); break;
+      case 'share-pdf': shareStatement(); break;
       case 'print': printReceipt(); break;
       case 'excel': exportExcel(); break;
       case 'whatsapp': shareWhatsApp(); break;

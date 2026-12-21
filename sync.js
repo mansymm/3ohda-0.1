@@ -244,6 +244,8 @@
       opened_at: a.openedAt || nowISO(),
       closed_at: a.closedAt || null,
       closed_by: a.closedBy || null,
+      holder: a.holder || '',
+      approver: a.approver || '',
       deleted_at: null,
       client_id: a.id
     };
@@ -258,6 +260,10 @@
       category: p.category || 'أخرى',
       created_at: p.createdAt || nowISO(),
       photo: p.photo || null,
+      approved_at: p.approvedAt || null,
+      approved_by: p.approvedBy || null,
+      approval_note: p.approvalNote || null,
+      approval_state: p.approvalState || null,
       deleted_at: null,
       client_id: p.id
     };
@@ -433,6 +439,10 @@
         project: row.project || '',
         openedAt: row.opened_at,
         closedAt: row.closed_at || null,
+        closedBy: row.closed_by || null,
+        holder: row.holder || '',
+        approver: row.approver || '',
+        topups: [],
         updatedAt: row.updated_at,
         purchases: []
       });
@@ -484,6 +494,8 @@
       local.openedAt = row.opened_at;
       local.closedAt = row.closed_at || null;
       local.closedBy = row.closed_by || null;
+      local.holder = row.holder || '';
+      local.approver = row.approver || '';
       local.updatedAt = row.updated_at;
       return true;
     }
@@ -566,6 +578,10 @@
         price: Number(row.price || 0),
         category: row.category || 'أخرى',
         createdAt: row.created_at,
+        approvalState: row.approval_state || null,
+        approvedBy: row.approved_by || null,
+        approvedAt: row.approved_at || null,
+        approvalNote: row.approval_note || null,
         updatedAt: row.updated_at
       });
       return true;
@@ -610,6 +626,10 @@
       local.price = Number(row.price || 0);
       local.category = row.category || 'أخرى';
       local.createdAt = row.created_at;
+      local.approvalState = row.approval_state || null;
+      local.approvedBy = row.approved_by || null;
+      local.approvedAt = row.approved_at || null;
+      local.approvalNote = row.approval_note || null;
       local.updatedAt = row.updated_at;
       return true;
     }
@@ -623,7 +643,7 @@
     var since = meta.lastPullAt ? new Date(new Date(meta.lastPullAt).getTime() - PULL_OVERLAP_MS).toISOString() : null;
     var q = since ? ('&updated_at=gt.' + encodeURIComponent(since)) : '';
 
-    var PUR_COLS = 'id,advance_id,name,price,category,created_at,deleted_at,updated_at,client_id';
+    var PUR_COLS = 'id,advance_id,name,price,category,created_at,deleted_at,updated_at,client_id,approval_state,approved_by,approved_at,approval_note';
 
     return Promise.all([
       rest('/rest/v1/advances?select=*&order=updated_at.asc' + q),

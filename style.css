@@ -893,3 +893,43 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 14px 0; }
 /* المحتوى الطويل لا يختفي تحت شريط التنقل، والصورة لا تدفع الحقول بعيداً */
 #view-detail, #view-capture { padding-bottom: 96px; }
 .photo-preview img { max-height: 240px; object-fit: cover; width: 100%; }
+
+/* ---------- الأدوار والاعتماد ---------- */
+.ap { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 700; }
+.ap-ok { background: var(--green-tint); color: var(--green); }
+.ap-no { background: var(--red-tint); color: var(--red); }
+.ap-wait { background: #fdf3e6; color: #8a5a12; }
+.pending-hint { text-align: right; color: #8a5a12; font-size: 12px; margin-bottom: 8px; }
+.icon-action.ok { color: var(--green); }
+
+.ap-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ap-row:last-child { border-bottom: none; }
+.ap-main { flex: 1; min-width: 0; }
+.ap-title { font-weight: 700; font-size: 14px; }
+.ap-meta { font-size: 11px; color: var(--ink-faint); margin-top: 2px; }
+.ap-actions { display: flex; gap: 6px; }
+
+/* ---------- تقارير التصنيف ---------- */
+.cat-table { margin-top: 12px; }
+.cat-line {
+  display: grid;
+  grid-template-columns: 84px 1fr 66px 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.cat-name { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-bar { height: 7px; background: var(--line-soft); border-radius: 999px; overflow: hidden; display: block; }
+.cat-bar > span { display: block; height: 100%; background: var(--green); border-radius: 999px; }
+.cat-amt { font-weight: 700; text-align: left; }
+.cat-pct { color: var(--ink-faint); font-size: 11px; text-align: left; }
+.cat-adv { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.cat-adv:last-child { border-bottom: none; }
+.cat-adv-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
