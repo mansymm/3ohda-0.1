@@ -1,6 +1,6 @@
 {
   "name": "ohda-custody-app",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "عهدة - سجل العهد والمصروفات",
   "private": true,
   "scripts": {

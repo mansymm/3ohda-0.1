@@ -65,24 +65,58 @@ jobs:
           grep -n 'versionCode\|versionName\|applicationId' android/app/build.gradle
           echo "identity ok"
 
+      - name: Write the signing keystore
+        env:
+          OHDA_KEYSTORE_BASE64: ${{ secrets.OHDA_KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          if [ -z "$OHDA_KEYSTORE_BASE64" ]; then echo "the signing keystore secret is missing"; exit 1; fi
+          printf '%s' "$OHDA_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/keystore.jks"
+          ls -l "$GITHUB_WORKSPACE/keystore.jks"
+
+      - name: Configure release signing
+        env:
+          OHDA_KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
+          OHDA_KEY_ALIAS: ${{ secrets.OHDA_KEY_ALIAS }}
+          OHDA_KEYSTORE_PASSWORD: ${{ secrets.OHDA_KEYSTORE_PASSWORD }}
+          OHDA_KEY_PASSWORD: ${{ secrets.OHDA_KEY_PASSWORD }}
+        run: |
+          set -e
+          node scripts/patch-signing.js
+          grep -n 'ohdaSigning' android/app/build.gradle
+
       - name: Build APK
+        env:
+          OHDA_KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
+          OHDA_KEY_ALIAS: ${{ secrets.OHDA_KEY_ALIAS }}
+          OHDA_KEYSTORE_PASSWORD: ${{ secrets.OHDA_KEYSTORE_PASSWORD }}
+          OHDA_KEY_PASSWORD: ${{ secrets.OHDA_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify the APK is signed
+        run: |
+          set -e
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "no release APK at $APK"; ls -R android/app/build/outputs/apk; exit 1; }
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+          echo "using $SIGNER"
+          "$SIGNER" verify --print-certs "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ohda-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Name the APK after its version
         run: |
           APP_VERSION="$(node -p "require('./package.json').version")"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "ohda-$APP_VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "ohda-$APP_VERSION.apk"
           ls -l "ohda-$APP_VERSION.apk"
 
       - name: Publish release
