@@ -15,7 +15,7 @@ const FILES = [
   'sync.js',
   'app.js',
   'manifest.json',
-  'sw.js',
+  'version.js',
   'icon-192.png',
   'icon-512.png',
   'vendor/xlsx.full.min.js',

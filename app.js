@@ -623,7 +623,9 @@
       '<button type="button" class="btn btn-outline btn-block" id="setOpenLog" style="margin-top:8px">سجل التغييرات</button>' +
       '</div>';
 
-    html += '<p class="hint" style="text-align:center">عهدة 1.1.0</p>';
+    var v = window.OHDA_VERSION || {};
+    html += '<p class="hint" style="text-align:center">عهدة ' + esc(v.name || '') +
+      (v.code ? ' (' + esc(v.code) + ')' : '') + (v.builtAt ? ' · بُني ' + esc(v.builtAt) : '') + '</p>';
 
     $('settingsBody').innerHTML = html;
 
@@ -1344,8 +1346,17 @@
 
     if (Sync.session() || skipped) showHome(); else showAuth();
 
-    if ('serviceWorker' in navigator && !isNative() && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('sw.js').catch(function () {});
+    /* No service worker: inside the app the assets are local files already, and
+       a cache-first worker kept serving the previous build after an update. */
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (list) {
+        list.forEach(function (r) { r.unregister(); });
+      }).catch(function () {});
+      if (window.caches && caches.keys) {
+        caches.keys().then(function (keys) {
+          keys.forEach(function (k) { if (k.indexOf('ohda-cache') === 0) caches.delete(k); });
+        }).catch(function () {});
+      }
     }
   });
 })();

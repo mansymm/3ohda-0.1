@@ -20,4 +20,4 @@ if (gradle === before) {
   process.exit(1);
 }
 fs.writeFileSync(file, gradle);
-console.log('version ' + pkg.version + ' (versionCode ' + versionCode + ')');
+

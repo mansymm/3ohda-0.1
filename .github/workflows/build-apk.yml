@@ -33,6 +33,9 @@ jobs:
           echo "sdk at $SDK"
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
+      - name: Write the build version file
+        run: node scripts/write-version.js
+
       - name: Install dependencies
         run: npm install
 
