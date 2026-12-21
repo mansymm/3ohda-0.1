@@ -889,3 +889,7 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 14px 0; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb-empty { display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--ink-faint); }
 .purchase { align-items: center; }
+
+/* المحتوى الطويل لا يختفي تحت شريط التنقل، والصورة لا تدفع الحقول بعيداً */
+#view-detail, #view-capture { padding-bottom: 96px; }
+.photo-preview img { max-height: 240px; object-fit: cover; width: 100%; }
