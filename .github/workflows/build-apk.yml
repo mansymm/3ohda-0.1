@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -74,3 +77,22 @@ jobs:
           name: ohda-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Name the APK after its version
+        run: |
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "ohda-$APP_VERSION.apk"
+          ls -l "ohda-$APP_VERSION.apk"
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: عهدة ${{ env.APP_VERSION }}
+          body: |
+            تطبيق عهدة — سجل العهد النقدية.
+            حمّل ملف APK من الأسفل وثبّته على الأندرويد.
+          files: ohda-${{ env.APP_VERSION }}.apk
+          fail_on_unmatched_files: true
