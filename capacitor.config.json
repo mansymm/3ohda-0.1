@@ -1,0 +1,9 @@
+{
+  "appId": "com.mansy.ohda",
+  "appName": "عهدة",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "ohda-custody-app",
+  "version": "1.0.0",
+  "description": "عهدة - سجل العهد والمصروفات",
+  "private": true,
+  "scripts": {
+    "prepare-web": "node scripts/prepare-web.js",
+    "vendor": "node scripts/vendor-supabase.js",
+    "icons": "npx capacitor-assets generate --android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/share": "^7.0.4",
+    "@capgo/capacitor-printer": "^7.0.14"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@supabase/supabase-js": "^2.121.0",
+    "puppeteer": "^26.3.0"
+  }
+}

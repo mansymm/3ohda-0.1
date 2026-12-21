@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f5c45" />
+  <meta name="description" content="عهدة - سجل العهد والمصروفات" />
+  <title>عهدة</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<div class="app no-print" id="app">
+
+  <!-- ================= الرئيسية ================= -->
+  <section class="view active" id="view-home">
+    <header class="app-bar">
+      <div class="app-bar-title">
+        <h1>عهدة</h1>
+        <p id="homeSub">سجل العهد والمصروفات</p>
+      </div>
+      <span class="pill" id="syncPill" hidden>متزامن</span>
+      <button type="button" class="icon-btn" id="btnSettings" aria-label="الإعدادات" title="الإعدادات">⚙️</button>
+    </header>
+
+    <div class="strip-card">
+      <div class="strip-caption">العهد المفتوحة الآن</div>
+      <div class="stat-strip" id="homeStats"></div>
+    </div>
+
+    <button type="button" class="btn btn-primary btn-xl" id="btnOpenAdvance">فتح عهدة</button>
+
+    <div class="card" id="openCard">
+      <div class="card-head">
+        <h2>العهد المفتوحة</h2>
+        <span class="badge" id="openBadge">0</span>
+      </div>
+      <div class="list" id="openList"></div>
+      <p class="empty" id="openEmpty" hidden>لا توجد عهد مفتوحة. اضغط «فتح عهدة» للبدء.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>العهد المقفولة</h2>
+        <span class="badge badge-muted" id="closedBadge">0</span>
+      </div>
+      <div class="search-wrap">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input type="search" class="search" id="closedSearch" placeholder="بحث بالرقم أو الاسم أو المشروع أو التاريخ" autocomplete="off" />
+      </div>
+      <div class="list" id="closedList"></div>
+      <p class="empty" id="closedEmpty" hidden>لا توجد عهد مقفولة بعد.</p>
+    </div>
+  </section>
+
+  <!-- ================= شاشة العهدة ================= -->
+  <section class="view" id="view-detail">
+    <header class="app-bar app-bar-detail">
+      <button type="button" class="btn btn-back" id="btnBack">رجوع</button>
+      <h1 class="detail-title" id="detailTitle">عهدة</h1>
+      <span class="pill" id="detailPill" hidden></span>
+    </header>
+    <div id="detailBody"></div>
+  </section>
+
+</div>
+
+<!-- bottom sheet -->
+<div class="overlay no-print" id="overlay" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+
+<div class="toast no-print" id="toast" hidden></div>
+<div class="print-root" id="printRoot"></div>
+
+<input type="file" id="fileImport" accept=".xlsx,.xls,.csv" hidden />
+<input type="file" id="fileBackup" accept=".json,application/json" hidden />
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="store.js"></script>
+<script src="import.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
