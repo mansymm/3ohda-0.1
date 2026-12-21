@@ -33,6 +33,7 @@
     outbox: 'ohda_outbox_v1',
     tombs: 'ohda_tombstones_v1',
     conflicts: 'ohda_conflicts_v1',
+    deleted: 'ohda_deleted_ids_v1',
     meta: 'ohda_sync_meta_v1'
   };
 
@@ -178,9 +179,13 @@
     setOutbox(outbox().filter(function (e) { return !(e.kind === kind && e.id === id); }));
   }
 
-  function isQueued(kind, id) {
-    return outbox().some(function (e) { return e.kind === kind && e.id === id; });
+  function outboxEntry(kind, id) {
+    var hit = null;
+    outbox().forEach(function (e) { if (e.kind === kind && e.id === id) hit = e; });
+    return hit;
   }
+
+  function isQueued(kind, id) { return !!outboxEntry(kind, id); }
 
   function pendingCount() { return outbox().length + tombstones().length; }
 
@@ -189,7 +194,21 @@
   function tombstones() { return read(K.tombs, []); }
   function setTombstones(list) { write(K.tombs, list); }
 
+  function markDeleted(kind, id) {
+    var list = read(K.deleted, []);
+    var key = kind + ':' + id;
+    if (list.indexOf(key) === -1) {
+      list.push(key);
+      write(K.deleted, list.slice(-500));
+    }
+  }
+
+  function wasDeleted(kind, id) {
+    return read(K.deleted, []).indexOf(kind + ':' + id) !== -1;
+  }
+
   function addTombstone(kind, id, serverId) {
+    markDeleted(kind, id);
     var list = tombstones().filter(function (t) { return !(t.kind === kind && t.id === id); });
     list.push({ kind: kind, id: id, serverId: serverId || null, at: nowISO() });
     setTombstones(list);
@@ -339,7 +358,11 @@
     tombs.forEach(function (t) {
       chain = chain.then(function () { return pushDelete(t); });
     });
-    return chain.then(function () { if (Store.save) Store.save(); });
+    return chain.then(function () {
+      /* a delete is carried by the tombstone list; its outbox marker is done */
+      setOutbox(outbox().filter(function (e) { return e.op !== 'delete'; }));
+      if (Store.save) Store.save();
+    });
   }
 
   /* ---------- pull ---------- */
@@ -348,7 +371,7 @@
     var local = findAdvanceByClientId(row.client_id) || findAdvanceByServerId(row.id);
 
     if (!local) {
-      if (row.deleted_at) return false;
+      if (row.deleted_at || wasDeleted('advance', row.client_id)) return false;
       Store.DB.advances.push({
         id: row.client_id || ('adv_' + String(row.id).slice(0, 8)),
         serverId: row.id,
@@ -368,6 +391,12 @@
     var serverNewer = !local.updatedAt || String(row.updated_at) > String(local.updatedAt);
 
     if (row.deleted_at) {
+      var mine = outboxEntry('advance', local.id);
+      if (mine && mine.op === 'delete') {
+        Store.DB.advances = Store.DB.advances.filter(function (x) { return x.id !== local.id; });
+        dequeue('advance', local.id);
+        return true;
+      }
       if (dirty) {
         logConflict('advance', local.id,
           { no: local.no, amount: local.amount, deleted_at: null },
@@ -421,7 +450,7 @@
     });
 
     if (!local) {
-      if (row.deleted_at) return false;
+      if (row.deleted_at || wasDeleted('purchase', row.client_id)) return false;
       parent.purchases.push({
         id: row.client_id || ('pur_' + String(row.id).slice(0, 8)),
         serverId: row.id,
@@ -438,6 +467,12 @@
     var serverNewer = !local.updatedAt || String(row.updated_at) > String(local.updatedAt);
 
     if (row.deleted_at) {
+      var mineP = outboxEntry('purchase', local.id);
+      if (mineP && mineP.op === 'delete') {
+        parent.purchases = parent.purchases.filter(function (p) { return p.id !== local.id; });
+        dequeue('purchase', local.id);
+        return true;
+      }
       if (dirty) {
         logConflict('purchase', local.id,
           { name: local.name, price: local.price, deleted_at: null },
