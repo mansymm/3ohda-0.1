@@ -338,6 +338,22 @@
     }
 
     $('detailBody').innerHTML = html;
+
+    /* A photo is the one heavy thing in the register, so a sync never carries
+       it. When a receipt was taken on another device, ask for that one row's
+       photo the first time its row is on screen, then keep it locally. */
+    if (!closed && window.Sync && Sync.photoFor && !ui.fetchingPhoto) {
+      var missing = advance.purchases.filter(function (p) { return !p.photo && p.serverId; });
+      if (missing.length) {
+        ui.fetchingPhoto = true;
+        Promise.all(missing.map(function (p) { return Sync.photoFor(advance, p); }))
+          .then(function (got) {
+            ui.fetchingPhoto = false;
+            if (got.some(function (x) { return !!x; })) renderDetail();
+          })
+          .catch(function () { ui.fetchingPhoto = false; });
+      }
+    }
   }
 
   function categoryOptions(selected) {
