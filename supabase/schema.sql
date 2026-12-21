@@ -83,3 +83,14 @@ create policy purchases_update on public.purchases for update using (owner_id = 
 
 drop policy if exists purchases_delete on public.purchases;
 create policy purchases_delete on public.purchases for delete using (owner_id = auth.uid());
+
+-- ---------------------------------------------------------------------------
+-- API access for the signed-in role. The project was created with "Grant API
+-- access to new tables automatically" off, so these are explicit: the app talks
+-- to PostgREST as `authenticated`, and `anon` gets nothing.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.advances  to authenticated;
+grant select, insert, update, delete on public.purchases to authenticated;
+revoke all on public.advances  from anon;
+revoke all on public.purchases from anon;
