@@ -125,6 +125,48 @@
     }
   }
 
+  /* ---------- receipt photos ---------- */
+
+  /* A phone camera photo is 3-5 MB. Shrink it on the device before it is
+     stored, so a year of receipts does not fill the database: 1000px on the
+     long edge at JPEG 0.55 lands around 60-90 KB, which is still readable for
+     an amount and a VAT line. If it is still heavy, step down once more. */
+  function shrinkImage(file, maxSide, quality) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          var w = Math.max(1, Math.round(img.width * scale));
+          var h = Math.max(1, Math.round(img.height * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        } catch (e) { URL.revokeObjectURL(url); reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+      img.src = url;
+    });
+  }
+
+  function preparePhoto(file) {
+    return shrinkImage(file, 1000, 0.55).then(function (dataUrl) {
+      if (dataUrl.length > 190000) return shrinkImage(file, 800, 0.45);
+      return dataUrl;
+    });
+  }
+
+  function openPhotoViewer(dataUrl, title) {
+    openSheet(
+      sheetHead(title || 'صورة الفاتورة') +
+      '<div class="sheet-card"><img src="' + dataUrl + '" alt="فاتورة" style="width:100%;border-radius:12px" /></div>'
+    );
+  }
+
   /* ---------- rendering: home ---------- */
 
   function renderHome() {
@@ -205,13 +247,16 @@
       '<div class="summary-label">المتبقي</div>' +
       '<div class="summary-value' + (remaining < 0 ? ' neg' : '') + '">' + money(remaining) + '</div>' +
       '<div class="progress"><span class="' + (pct > 100 ? 'over' : '') + '" style="width:' + width + '%"></span></div>' +
-      '<div class="summary-spent"><span>المصروف ' + money(spent) + ' من ' + money(advance.amount) + '</span>' +
+      '<div class="summary-spent"><span>المصروف ' + money(spent) + ' من ' + money(S.advanceTotal(advance)) + '</span>' +
         '<span>' + Math.round(pct) + '%</span></div>' +
       '<div class="meta-rows">' +
         '<div><span>المستلم</span><b>' + esc(advance.recipient || '—') + '</b></div>' +
         '<div><span>المشروع</span><b>' + esc(advance.project || '—') + '</b></div>' +
         '<div><span>فتحت</span><b>' + dt(advance.openedAt) + '</b></div>' +
         '<div><span>قفلت</span><b>' + (advance.closedAt ? dt(advance.closedAt) : '—') + '</b></div>' +
+        (advance.closedAt && advance.closedBy ? '<div><span>قفلها</span><b>' + esc(advance.closedBy) + '</b></div>' : '') +
+        (S.topupTotal(advance) > 0 ? '<div><span>المبلغ الأساسي</span><b>' + money(advance.amount) + '</b></div>' +
+          '<div><span>مبالغ مضافة</span><b>' + money(S.topupTotal(advance)) + '</b></div>' : '') +
       '</div>';
 
     var cats = S.categoryTotals(advance);
@@ -256,7 +301,13 @@
       html += '<div class="purchase-list">' + advance.purchases.slice().sort(function (a, b) {
         return String(b.createdAt).localeCompare(String(a.createdAt));
       }).map(function (p) {
+        var thumb = p.photo
+          ? '<button type="button" class="thumb" data-act="view-photo" data-id="' + p.id + '">' +
+              '<img src="' + p.photo + '" alt="فاتورة" /></button>'
+          : (closed ? '' :
+              '<button type="button" class="thumb thumb-empty" data-act="add-photo" data-id="' + p.id + '" title="إضافة صورة">📷</button>');
         return '<div class="purchase">' +
+          thumb +
           '<div class="purchase-main">' +
             '<div class="purchase-name">' + esc(p.name) + '</div>' +
             '<div class="purchase-meta">' + esc(p.category) + ' · ' + dt(p.createdAt) + '</div>' +
@@ -276,7 +327,10 @@
       '<button type="button" class="btn btn-primary" data-act="print">🖨️ طباعة A5</button>' +
       '<button type="button" class="btn btn-outline" data-act="excel">📥 تنزيل Excel</button>' +
       '<button type="button" class="btn btn-outline full" data-act="whatsapp">مشاركة واتساب</button>' +
-      (closed ? '' : '<button type="button" class="btn btn-danger-line full" data-act="close-advance">قفل العهدة</button>') +
+      (closed
+        ? '<button type="button" class="btn btn-outline full" data-act="reopen-advance">إعادة فتح العهدة</button>'
+        : '<button type="button" class="btn btn-outline" data-act="add-topup">＋ إضافة مبلغ</button>' +
+          '<button type="button" class="btn btn-danger-line" data-act="close-advance">قفل العهدة</button>') +
     '</div>';
 
     if (!closed && !advance.purchases.length) {
@@ -401,6 +455,17 @@
         '<div class="row-line"><span>المتبقي في هذه العهدة</span><b id="capRemaining">' + money(S.remaining(advance)) + '</b></div>' +
       '</div>' +
       '<div class="card">' +
+        '<div class="card-head"><h2>صورة الفاتورة</h2></div>' +
+        '<input type="file" id="capPhotoInput" accept="image/*" capture="environment" hidden />' +
+        '<div id="capPhotoBox">' +
+          '<button type="button" class="photo-drop" id="capPhotoBtn">' +
+            '<span class="photo-ico">📷</span>' +
+            '<span class="photo-lbl">صوّر الفاتورة</span>' +
+            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر في المحضر</span>' +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card">' +
         '<div class="card-head"><h2>المصروف</h2></div>' +
         '<form id="captureForm" autocomplete="off">' +
           '<div class="field"><label for="capAmount">المبلغ</label>' +
@@ -413,6 +478,29 @@
           '<button type="button" class="btn btn-outline btn-block" id="capSaveClose" style="margin-top:8px">حفظ والرجوع للعهدة</button>' +
         '</form>' +
       '</div>';
+
+    ui.capturePhoto = null;
+    $('capPhotoBtn').addEventListener('click', function () { $('capPhotoInput').click(); });
+    $('capPhotoInput').addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      this.value = '';
+      if (!file) return;
+      toast('جارٍ تجهيز الصورة…');
+      preparePhoto(file).then(function (dataUrl) {
+        ui.capturePhoto = dataUrl;
+        $('capPhotoBox').innerHTML =
+          '<div class="photo-preview"><img src="' + dataUrl + '" alt="فاتورة" />' +
+          '<button type="button" class="icon-action del" id="capPhotoClear" title="إزالة">✕</button></div>';
+        $('capPhotoClear').onclick = function () {
+          ui.capturePhoto = null;
+          $('capPhotoBox').innerHTML = '<button type="button" class="photo-drop" id="capPhotoBtn">' +
+            '<span class="photo-ico">📷</span><span class="photo-lbl">صوّر الفاتورة</span>' +
+            '<span class="photo-hint">اختياري · تُحفظ مع الصنف وتظهر في المحضر</span></button>';
+          $('capPhotoBtn').onclick = function () { $('capPhotoInput').click(); };
+        };
+        toast('الصورة جاهزة (' + Math.round(dataUrl.length / 1024) + ' كيلوبايت)');
+      }).catch(function () { toast('تعذر قراءة الصورة', true); });
+    });
 
     $('capAdvance').addEventListener('change', function () {
       ui.captureAdvanceId = this.value;
@@ -446,9 +534,14 @@
       category: category
     });
     if (!result.ok) { toast(result.error, true); return; }
+    if (ui.capturePhoto) {
+      S.setPurchasePhoto(advance.id, result.purchase.id, ui.capturePhoto);
+      ui.capturePhoto = null;
+    }
     vibrate();
     toast('تم خصم ' + money(result.purchase.price) + ' من العهدة');
     if (andStay) {
+      if (ui.view === 'capture') renderCapture();
       $('capAmount').value = '';
       $('capName').value = '';
       var rem = $('capRemaining');
@@ -829,6 +922,56 @@
     }, 30);
   }
 
+  function addTopupSheet() {
+    var advance = S.advanceById(ui.detailId);
+    if (!advance) return;
+    openSheet(
+      sheetHead('إضافة مبلغ للعهدة') +
+      '<div class="sheet-card">' +
+        '<p class="hint" style="text-align:right">يُضاف المبلغ إلى نفس العهدة بدل فتح عهدة جديدة. ' +
+        'المتاح الآن ' + money(S.remaining(advance)) + ' من ' + money(S.advanceTotal(advance)) + '.</p>' +
+        '<form id="topupForm" autocomplete="off">' +
+          '<div class="field"><label for="topAmount">المبلغ المضاف</label>' +
+            '<input type="text" id="topAmount" inputmode="decimal" placeholder="0" required /></div>' +
+          '<div class="field"><label for="topNote">ملاحظة (اختياري)</label>' +
+            '<input type="text" id="topNote" placeholder="مثال: دفعة إضافية من الخزنة" /></div>' +
+          '<button type="submit" class="btn btn-primary btn-block">إضافة</button>' +
+        '</form>' +
+      '</div>'
+    );
+    setTimeout(function () { var el = $('topAmount'); if (el) el.focus(); }, 60);
+  }
+
+  function submitTopup(form) {
+    var advance = S.advanceById(ui.detailId);
+    if (!advance) return;
+    var result = S.addTopup(advance.id, { amount: $('topAmount').value, note: $('topNote').value });
+    if (!result.ok) { toast(result.error, true); return; }
+    closeSheet();
+    vibrate();
+    renderDetail();
+    renderHome();
+    toast('تمت إضافة ' + money(result.topup.amount) + ' إلى العهدة');
+  }
+
+  function reopenFlow() {
+    var advance = S.advanceById(ui.detailId);
+    if (!advance) return;
+    confirmDialog('إعادة فتح العهدة', 'ستعود العهدة رقم ' + advance.no + ' قابلة للتعديل، ويُلغى وقت القفل. سجل التغييرات يحفظ ما حدث.', 'إعادة الفتح', false, function () {
+      var result = S.reopenAdvance(advance.id);
+      if (!result.ok) { toast(result.error, true); return; }
+      renderDetail();
+      renderHome();
+      toast('أُعيد فتح العهدة');
+    });
+  }
+
+  function addPhotoFlow(purchaseId) {
+    ui.photoTargetId = purchaseId;
+    var input = $('purPhotoInput');
+    if (input) input.click();
+  }
+
   function closeAdvanceFlow() {
     var advance = S.advanceById(ui.detailId);
     if (!advance) return;
@@ -840,7 +983,8 @@
       'قفل العهدة',
       false,
       function () {
-        var result = S.closeAdvance(advance.id);
+        var session = window.Sync ? Sync.session() : null;
+      var result = S.closeAdvance(advance.id, session && session.email ? session.email : 'بدون حساب');
         if (!result.ok) { toast(result.error, true); return; }
         vibrate();
         refresh();
@@ -960,6 +1104,8 @@
       '</tbody></table>' +
       '<table class="totals"><tbody>' +
         '<tr><td class="lbl">المبلغ الأساسي للعهدة</td><td class="val">' + money(advance.amount) + '</td></tr>' +
+        ((advance.topups || []).length ? '<tr><td class="lbl">مبالغ مضافة (' + advance.topups.length + ')</td><td class="val">' +
+          money(S.topupTotal(advance)) + '</td></tr>' : '') +
         '<tr><td class="lbl">إجمالي المنصرف (' + advance.purchases.length + ' صنف)</td><td class="val">' + money(spent) + '</td></tr>' +
         '<tr class="strong"><td class="lbl">المتبقي من العهدة</td><td class="val">' + money(remaining) + '</td></tr>' +
       '</tbody></table>' +
@@ -968,6 +1114,7 @@
         '<div><div class="line"></div>توقيع مستلم العهدة</div>' +
         '<div><div class="line"></div>توقيع المراجع / الاعتماد</div>' +
       '</div>' +
+      (advance.closedAt && advance.closedBy ? '<div class="dist">قفلها: ' + esc(advance.closedBy) + ' في ' + dt(advance.closedAt) + '</div>' : '') +
       '<div class="stamp">' + printedAt + '</div>' +
       footerNote +
       '</body></html>';
@@ -1026,6 +1173,8 @@
       ['وقت فتح العهدة', dt(advance.openedAt)],
       ['وقت قفل العهدة', advance.closedAt ? dt(advance.closedAt) : 'لم تُقفل بعد'],
       ['المبلغ الأساسي', advance.amount],
+      ['مبالغ مضافة', S.topupTotal(advance)],
+      ['إجمالي العهدة', S.advanceTotal(advance)],
       ['إجمالي المصروف', S.spent(advance)],
       ['المتبقي', S.remaining(advance)]
     ];
@@ -1073,7 +1222,8 @@
     lines.push('عهدة رقم ' + advance.no);
     if (advance.recipient) lines.push('المستلم: ' + advance.recipient);
     if (advance.project) lines.push('المشروع: ' + advance.project);
-    lines.push('المبلغ: ' + money(advance.amount));
+    lines.push('المبلغ: ' + money(S.advanceTotal(advance)) +
+      (S.topupTotal(advance) > 0 ? ' (الأساسي ' + money(advance.amount) + ' + مضاف ' + money(S.topupTotal(advance)) + ')' : ''));
     lines.push('المصروف: ' + money(S.spent(advance)));
     lines.push('المتبقي: ' + money(S.remaining(advance)));
     lines.push('');
@@ -1254,6 +1404,15 @@
         break;
       }
       case 'close-advance': closeAdvanceFlow(); break;
+      case 'reopen-advance': reopenFlow(); break;
+      case 'add-topup': addTopupSheet(); break;
+      case 'add-photo': addPhotoFlow(id); break;
+      case 'view-photo': {
+        var advP = S.advanceById(ui.detailId);
+        var purP = advP && advP.purchases.filter(function (x) { return x.id === id; })[0];
+        if (purP && purP.photo) openPhotoViewer(purP.photo, purP.name);
+        break;
+      }
       case 'delete-advance': deleteAdvanceFlow(); break;
       case 'save-capture-close': saveCapture(false); break;
       case 'print': printReceipt(); break;
@@ -1275,6 +1434,9 @@
     } else if (form.id === 'addPurchaseForm') {
       event.preventDefault();
       submitPurchase(form);
+    } else if (form.id === 'topupForm') {
+      event.preventDefault();
+      submitTopup(form);
     } else if (form.id === 'captureForm') {
       event.preventDefault();
       saveCapture(true);
@@ -1333,6 +1495,24 @@
       handleBackupFile(this.files && this.files[0]);
       this.value = '';
     });
+
+    var purPhoto = $('purPhotoInput');
+    if (purPhoto) {
+      purPhoto.addEventListener('change', function () {
+        var file = this.files && this.files[0];
+        this.value = '';
+        var targetId = ui.photoTargetId;
+        ui.photoTargetId = null;
+        if (!file || !targetId) return;
+        toast('جارٍ تجهيز الصورة…');
+        preparePhoto(file).then(function (dataUrl) {
+          var result = S.setPurchasePhoto(ui.detailId, targetId, dataUrl);
+          if (!result.ok) { toast(result.error, true); return; }
+          renderDetail();
+          toast('أُضيفت الصورة (' + Math.round(dataUrl.length / 1024) + ' كيلوبايت)');
+        }).catch(function () { toast('تعذر قراءة الصورة', true); });
+      });
+    }
 
     document.addEventListener('ohda-synced', function () { refresh(); });
 

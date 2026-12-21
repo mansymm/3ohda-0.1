@@ -1,1 +1,1 @@
-window.OHDA_VERSION = {"name":"1.2.0","code":"10200","builtAt":"2026-12-21 17:49"};
+window.OHDA_VERSION = {"name":"1.3.0","code":"10300","builtAt":"2026-12-21 19:14"};

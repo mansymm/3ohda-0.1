@@ -43,12 +43,14 @@
     if (kind === 'advance') {
       var a = advanceById(id);
       label = a ? ('عهدة رقم ' + a.no) : 'عهدة';
-    } else {
+    } else if (kind === 'purchase') {
       var hit = null;
       DB.advances.forEach(function (adv) {
         (adv.purchases || []).forEach(function (p) { if (p.id === id) hit = p; });
       });
       label = hit ? hit.name : 'صنف';
+    } else {
+      label = 'مبلغ مضاف';
     }
     logEvent(op === 'delete' ? 'حذف' : 'حفظ', kind, label);
   }
@@ -117,12 +119,20 @@
       a.project = str(a.project);
       a.openedAt = a.openedAt || nowISO();
       a.closedAt = a.closedAt || null;
+      a.topups = Array.isArray(a.topups) ? a.topups : [];
+      a.topups.forEach(function (t) {
+        t.amount = num(t.amount, 0);
+        t.at = t.at || nowISO();
+        t.note = str(t.note);
+      });
+      a.closedBy = a.closedBy || null;
       a.purchases = Array.isArray(a.purchases) ? a.purchases : [];
       a.purchases.forEach(function (p) {
         p.name = str(p.name);
         p.price = num(p.price, 0);
         p.category = str(p.category) || 'أخرى';
         p.createdAt = p.createdAt || nowISO();
+        p.photo = p.photo || null;
       });
     });
     return DB;
@@ -153,16 +163,33 @@
 
   function isClosed(a) { return !!a.closedAt; }
 
+  /* What the advance actually holds: the amount it was opened with plus every
+     top-up added later. Derived, never stored, so two devices cannot disagree. */
+  function advanceTotal(advance) {
+    var base = num(advance.amount, 0);
+    var added = (advance.topups || []).reduce(function (s, t) { return s + num(t.amount, 0); }, 0);
+    return base + added;
+  }
+
+  function topupTotal(advance) {
+    return (advance.topups || []).reduce(function (s, t) { return s + num(t.amount, 0); }, 0);
+  }
+
+  function fmtNum(v) {
+    var n = num(v, 0);
+    return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
   function spent(advance) {
     return (advance.purchases || []).reduce(function (s, p) { return s + num(p.price, 0); }, 0);
   }
 
   function remaining(advance) {
-    return num(advance.amount, 0) - spent(advance);
+    return advanceTotal(advance) - spent(advance);
   }
 
   function percentUsed(advance) {
-    var amt = num(advance.amount, 0);
+    var amt = advanceTotal(advance);
     if (amt <= 0) return 0;
     return (spent(advance) / amt) * 100;
   }
@@ -222,6 +249,8 @@
       project: str(data.project),
       openedAt: nowISO(),
       closedAt: null,
+      closedBy: null,
+      topups: [],
       purchases: []
     };
     DB.advances.push(advance);
@@ -231,16 +260,83 @@
     return { ok: true, advance: advance };
   }
 
-  function closeAdvance(id) {
+  function closeAdvance(id, who) {
     var a = advanceById(id);
     if (!a) return { ok: false, error: 'العهدة غير موجودة' };
     if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة بالفعل' };
     a.closedAt = nowISO();
+    a.closedBy = str(who) || 'بدون حساب';
     var res = save();
-    if (!res.ok) { a.closedAt = null; return res; }
+    if (!res.ok) { a.closedAt = null; a.closedBy = null; return res; }
     touch('advance', a.id, 'upsert');
     logEvent('قفل', 'advance', 'عهدة رقم ' + a.no);
     return { ok: true, advance: a };
+  }
+
+  /* Undo a close. Explicit, and it puts the advance back exactly where it was
+     so it can be corrected instead of the user starting a new one. */
+  function reopenAdvance(id) {
+    var a = advanceById(id);
+    if (!a) return { ok: false, error: 'العهدة غير موجودة' };
+    if (!isClosed(a)) return { ok: false, error: 'العهدة مفتوحة بالفعل' };
+    var wasAt = a.closedAt;
+    var wasBy = a.closedBy;
+    a.closedAt = null;
+    a.closedBy = null;
+    var res = save();
+    if (!res.ok) { a.closedAt = wasAt; a.closedBy = wasBy; return res; }
+    touch('advance', a.id, 'upsert');
+    logEvent('إعادة فتح', 'advance', 'عهدة رقم ' + a.no);
+    return { ok: true, advance: a };
+  }
+
+  /* Money added to an existing advance, so a top-up does not need a new
+     advance number and a second paper trail. */
+  function addTopup(advanceId, data) {
+    var a = advanceById(advanceId);
+    if (!a) return { ok: false, error: 'العهدة غير موجودة' };
+    if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة، لا يمكن إضافة مبلغ' };
+    var amount = num(data && data.amount, NaN);
+    if (!isFinite(amount) || amount <= 0) return { ok: false, error: 'اكتب مبلغاً صحيحاً' };
+    var t = { id: uid('top'), amount: amount, note: str(data && data.note), at: nowISO() };
+    a.topups = (a.topups || []).concat([t]);
+    var res = save();
+    if (!res.ok) { a.topups = a.topups.filter(function (x) { return x.id !== t.id; }); return res; }
+    touch('topup', t.id, 'upsert');
+    logEvent('إضافة مبلغ', 'topup', fmtNum(amount) + ' على عهدة رقم ' + a.no);
+    return { ok: true, topup: t, advance: a };
+  }
+
+  function deleteTopup(advanceId, topupId) {
+    var a = advanceById(advanceId);
+    if (!a) return { ok: false, error: 'العهدة غير موجودة' };
+    if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة' };
+    var gone = null;
+    (a.topups || []).forEach(function (t) { if (t.id === topupId) gone = t; });
+    if (!gone) return { ok: false, error: 'غير موجود' };
+    a.topups = a.topups.filter(function (t) { return t.id !== topupId; });
+    var res = save();
+    if (!res.ok) return res;
+    tomb('topup', topupId, gone.serverId || null);
+    touch('topup', topupId, 'delete');
+    return { ok: true };
+  }
+
+  /* A receipt photo, already shrunk by the caller. Adding one later is allowed
+     while the advance is open; a closed advance is read-only. */
+  function setPurchasePhoto(advanceId, purchaseId, dataUrl) {
+    var a = advanceById(advanceId);
+    if (!a) return { ok: false, error: 'العهدة غير موجودة' };
+    if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة' };
+    var p = null;
+    a.purchases.forEach(function (x) { if (x.id === purchaseId) p = x; });
+    if (!p) return { ok: false, error: 'الصنف غير موجود' };
+    p.photo = dataUrl || null;
+    var res = save();
+    if (!res.ok) return res;
+    touch('purchase', p.id, 'upsert');
+    logEvent(dataUrl ? 'صورة' : 'حذف صورة', 'purchase', p.name);
+    return { ok: true };
   }
 
   function deleteAdvance(id) {
@@ -256,6 +352,7 @@
     /* Soft delete: the row is marked on the server, never removed, so the
        other device learns about it instead of resurrecting it. */
     kids.forEach(function (p) { tomb('purchase', p.id, p.serverId); });
+    (a.topups || []).forEach(function (t) { tomb('topup', t.id, t.serverId || null); });
     tomb('advance', id, serverId);
     touch('advance', id, 'delete');
     return { ok: true };
@@ -407,6 +504,8 @@
       project: str(data.project),
       openedAt: data.openedAt || nowISO(),
       closedAt: data.closedAt || null,
+      closedBy: data.closedBy || null,
+      topups: [],
       purchases: (data.purchases || []).map(function (p) {
         return {
           id: uid('pur'),
@@ -482,7 +581,7 @@
       closedCount: closed.length,
       openRemaining: open.reduce(function (s, a) { return s + remaining(a); }, 0),
       openSpent: open.reduce(function (s, a) { return s + spent(a); }, 0),
-      openAmount: open.reduce(function (s, a) { return s + num(a.amount, 0); }, 0),
+      openAmount: open.reduce(function (s, a) { return s + advanceTotal(a); }, 0),
       purchases: DB.advances.reduce(function (s, a) { return s + (a.purchases || []).length; }, 0)
     };
   }
@@ -502,6 +601,12 @@
     advanceById: advanceById,
     isClosed: isClosed,
     spent: spent,
+    advanceTotal: advanceTotal,
+    topupTotal: topupTotal,
+    addTopup: addTopup,
+    deleteTopup: deleteTopup,
+    reopenAdvance: reopenAdvance,
+    setPurchasePhoto: setPurchasePhoto,
     remaining: remaining,
     percentUsed: percentUsed,
     categoryTotals: categoryTotals,

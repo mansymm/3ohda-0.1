@@ -243,6 +243,7 @@
       project: a.project || '',
       opened_at: a.openedAt || nowISO(),
       closed_at: a.closedAt || null,
+      closed_by: a.closedBy || null,
       deleted_at: null,
       client_id: a.id
     };
@@ -256,9 +257,30 @@
       price: Number(p.price || 0),
       category: p.category || 'أخرى',
       created_at: p.createdAt || nowISO(),
+      photo: p.photo || null,
       deleted_at: null,
       client_id: p.id
     };
+  }
+
+  function topupRow(t, advanceServerId) {
+    return {
+      id: t.serverId,
+      advance_id: advanceServerId,
+      amount: Number(t.amount || 0),
+      note: t.note || '',
+      created_at: t.at || nowISO(),
+      deleted_at: null,
+      client_id: t.id
+    };
+  }
+
+  function findTopup(id) {
+    var hit = null;
+    (Store.DB.advances || []).forEach(function (a) {
+      (a.topups || []).forEach(function (t) { if (t.id === id) hit = { advance: a, topup: t }; });
+    });
+    return hit;
   }
 
   function findPurchase(id) {
@@ -316,8 +338,27 @@
     });
   }
 
+  function pushTopup(entry) {
+    var a = entry.advance;
+    var t = entry.topup;
+    var ensure = a.serverId ? Promise.resolve(a) : pushAdvance(a);
+    return ensure.then(function (parent) {
+      if (!t.serverId) t.serverId = uuid();
+      return rest('/rest/v1/topups?on_conflict=id', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify([topupRow(t, parent.serverId)])
+      });
+    }).then(function (rows) {
+      var row = rows && rows[0];
+      if (row && row.updated_at) t.updatedAt = row.updated_at;
+      dequeue('topup', t.id);
+      return row;
+    });
+  }
+
   function pushDelete(t) {
-    var table = t.kind === 'advance' ? 'advances' : 'purchases';
+    var table = t.kind === 'advance' ? 'advances' : (t.kind === 'topup' ? 'topups' : 'purchases');
     if (!t.serverId) { dropTombstone(t.kind, t.id); return Promise.resolve(); }
     return rest('/rest/v1/' + table + '?id=eq.' + t.serverId, {
       method: 'PATCH',
@@ -353,6 +394,17 @@
         var entry = findPurchase(id);
         if (!entry) { dequeue('purchase', id); return null; }
         return pushPurchase(entry);
+      });
+    });
+    var topupIds = [];
+    entries.forEach(function (e) {
+      if (e.kind === 'topup' && e.op !== 'delete' && topupIds.indexOf(e.id) === -1) topupIds.push(e.id);
+    });
+    topupIds.forEach(function (id) {
+      chain = chain.then(function () {
+        var entry = findTopup(id);
+        if (!entry) { dequeue('topup', id); return null; }
+        return pushTopup(entry);
       });
     });
     tombs.forEach(function (t) {
@@ -431,6 +483,62 @@
       local.project = row.project || '';
       local.openedAt = row.opened_at;
       local.closedAt = row.closed_at || null;
+      local.closedBy = row.closed_by || null;
+      local.updatedAt = row.updated_at;
+      return true;
+    }
+
+    if (!local.serverId) { local.serverId = row.id; return true; }
+    return false;
+  }
+
+  function mergeTopupRow(row) {
+    var parent = findAdvanceByServerId(row.advance_id);
+    if (!parent) return false;
+    parent.topups = parent.topups || [];
+
+    var local = null;
+    parent.topups.forEach(function (t) {
+      if ((row.client_id && t.id === row.client_id) || t.serverId === row.id) local = t;
+    });
+
+    if (!local) {
+      if (row.deleted_at || wasDeleted('topup', row.client_id)) return false;
+      parent.topups.push({
+        id: row.client_id || ('top_' + String(row.id).slice(0, 8)),
+        serverId: row.id,
+        amount: Number(row.amount || 0),
+        note: row.note || '',
+        at: row.created_at,
+        updatedAt: row.updated_at
+      });
+      return true;
+    }
+
+    var dirty = isQueued('topup', local.id);
+    var serverNewer = !local.updatedAt || String(row.updated_at) > String(local.updatedAt);
+
+    if (row.deleted_at) {
+      var mineT = outboxEntry('topup', local.id);
+      if (mineT && mineT.op === 'delete') {
+        parent.topups = parent.topups.filter(function (t) { return t.id !== local.id; });
+        dequeue('topup', local.id);
+        return true;
+      }
+      if (dirty) {
+        logConflict('topup', local.id, { amount: local.amount, deleted_at: null },
+          { amount: row.amount, deleted_at: row.deleted_at }, ['deleted_at']);
+        return false;
+      }
+      parent.topups = parent.topups.filter(function (t) { return t.id !== local.id; });
+      return true;
+    }
+
+    if (!dirty && serverNewer) {
+      local.serverId = row.id;
+      local.amount = Number(row.amount || 0);
+      local.note = row.note || '';
+      local.at = row.created_at;
       local.updatedAt = row.updated_at;
       return true;
     }
@@ -515,12 +623,16 @@
     var since = meta.lastPullAt ? new Date(new Date(meta.lastPullAt).getTime() - PULL_OVERLAP_MS).toISOString() : null;
     var q = since ? ('&updated_at=gt.' + encodeURIComponent(since)) : '';
 
+    var PUR_COLS = 'id,advance_id,name,price,category,created_at,deleted_at,updated_at,client_id';
+
     return Promise.all([
       rest('/rest/v1/advances?select=*&order=updated_at.asc' + q),
-      rest('/rest/v1/purchases?select=*&order=updated_at.asc' + q)
+      rest('/rest/v1/purchases?select=' + PUR_COLS + '&order=updated_at.asc' + q),
+      rest('/rest/v1/topups?select=*&order=updated_at.asc' + q)
     ]).then(function (res) {
       var advRows = res[0] || [];
       var purRows = res[1] || [];
+      var topRows = res[2] || [];
       var changed = false;
       var newest = meta.lastPullAt || null;
 
@@ -532,6 +644,10 @@
         if (mergePurchaseRow(row)) changed = true;
         if (!newest || String(row.updated_at) > String(newest)) newest = row.updated_at;
       });
+      topRows.forEach(function (row) {
+        if (mergeTopupRow(row)) changed = true;
+        if (!newest || String(row.updated_at) > String(newest)) newest = row.updated_at;
+      });
 
       meta.lastPullAt = newest;
       write(K.meta, meta);
@@ -540,7 +656,7 @@
         Store.save();
         try { document.dispatchEvent(new Event('ohda-synced')); } catch (e) { /* old webview */ }
       }
-      return advRows.length + purRows.length;
+      return advRows.length + purRows.length + topRows.length;
     });
   }
 
@@ -560,6 +676,22 @@
       write(K.meta, meta);
       return pushAll();
     });
+  }
+
+  /* A receipt photo is the one heavy thing in the register, so a sync never
+     carries it. When a thumbnail is needed and this device has not got it, ask
+     for that single row's photo and keep it locally from then on. */
+  function photoFor(advance, purchase) {
+    if (!purchase || purchase.photo || !purchase.serverId || !session() || !navigator.onLine) {
+      return Promise.resolve(null);
+    }
+    return rest('/rest/v1/purchases?select=photo&id=eq.' + purchase.serverId).then(function (rows) {
+      var photo = rows && rows[0] && rows[0].photo;
+      if (!photo) return null;
+      purchase.photo = photo;
+      Store.save();
+      return photo;
+    }).catch(function () { return null; });
   }
 
   /* ---------- the cycle ---------- */
@@ -691,6 +823,7 @@
     statusText: statusText,
     pending: pendingCount,
     conflicts: conflicts,
+    photoFor: photoFor,
     lastSyncAt: lastSyncAt,
     lastError: lastError
   };

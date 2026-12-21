@@ -849,3 +849,43 @@ hr.sep { border: none; border-top: 1px solid var(--line-soft); margin: 14px 0; }
 .pill[data-tone="warn"] { background: #fdf3e6; color: #8a5a12; }
 .pill[data-tone="busy"] { background: var(--green-tint); color: var(--green); }
 .pill[data-tone="ok"] { background: var(--green-tint); color: var(--green); }
+
+/* ---------- صورة الفاتورة ---------- */
+.photo-drop {
+  width: 100%;
+  border: 2px dashed var(--line);
+  background: #fbfdfc;
+  border-radius: var(--radius-sm);
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.photo-drop:active { background: var(--green-tint); border-color: var(--green); }
+.photo-ico { font-size: 26px; }
+.photo-lbl { font-weight: 700; color: var(--green); font-size: 15px; }
+.photo-hint { font-size: 11px; color: var(--ink-faint); }
+.photo-preview { position: relative; }
+.photo-preview img { width: 100%; border-radius: var(--radius-sm); display: block; }
+.photo-preview .icon-action {
+  position: absolute;
+  top: 8px; left: 8px;
+  background: rgba(255,255,255,.94);
+  border-radius: 50%;
+  width: 32px; height: 32px;
+}
+.thumb {
+  flex: 0 0 46px;
+  width: 46px; height: 46px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 0;
+  cursor: pointer;
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-empty { display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--ink-faint); }
+.purchase { align-items: center; }

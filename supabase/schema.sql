@@ -15,6 +15,7 @@ create table if not exists public.advances (
   project     text not null default '',
   opened_at   timestamptz not null,
   closed_at   timestamptz,
+  closed_by   text,
   deleted_at  timestamptz,
   updated_at  timestamptz not null default now(),
   client_id   text not null default ''
@@ -28,6 +29,7 @@ create table if not exists public.purchases (
   price       numeric(12,2) not null check (price > 0),
   category    text not null default 'أخرى',
   created_at  timestamptz not null,
+  photo       text,
   deleted_at  timestamptz,
   updated_at  timestamptz not null default now(),
   client_id   text not null default ''
