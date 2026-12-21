@@ -12,6 +12,7 @@ const FILES = [
   'style.css',
   'store.js',
   'import.js',
+  'sync.js',
   'app.js',
   'manifest.json',
   'sw.js',

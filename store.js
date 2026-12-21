@@ -7,7 +7,8 @@
 
   var K = {
     adv: 'ohda_advances_v1',
-    set: 'ohda_settings_v1'
+    set: 'ohda_settings_v1',
+    log: 'ohda_log_v1'
   };
 
   var DEFAULT_CATEGORIES = ['خامات', 'مستلزمات', 'نقل', 'تشغيل', 'صيانة', 'أدوات', 'بوفيه', 'أخرى'];
@@ -32,6 +33,50 @@
   }
 
   function nowISO() { return new Date().toISOString(); }
+
+  /* Sync hooks. The store does not know what sync does; it only says that a
+     row changed, so sync.js can queue it. With no account these are no-ops
+     and the app behaves exactly as before. */
+  function touch(kind, id, op) {
+    if (global.Sync && global.Sync.enqueue) global.Sync.enqueue(kind, id, op || 'upsert');
+    var label = '';
+    if (kind === 'advance') {
+      var a = advanceById(id);
+      label = a ? ('عهدة رقم ' + a.no) : 'عهدة';
+    } else {
+      var hit = null;
+      DB.advances.forEach(function (adv) {
+        (adv.purchases || []).forEach(function (p) { if (p.id === id) hit = p; });
+      });
+      label = hit ? hit.name : 'صنف';
+    }
+    logEvent(op === 'delete' ? 'حذف' : 'حفظ', kind, label);
+  }
+
+  /* A plain, append-only list of what changed and when, for the change-log
+     screen. It lives on the device; it is not synced. */
+  function logEvent(action, kind, label) {
+    var list = readJSON(K.log, []);
+    if (!Array.isArray(list)) list = [];
+    list.unshift({ at: nowISO(), action: action, kind: kind, label: String(label || '') });
+    writeJSON(K.log, list.slice(0, 300));
+  }
+
+  function logEntries() {
+    var list = readJSON(K.log, []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  function tomb(kind, id, serverId) {
+    if (global.Sync && global.Sync.addTombstone) global.Sync.addTombstone(kind, id, serverId);
+  }
+
+  function queueAll() {
+    DB.advances.forEach(function (a) {
+      touch('advance', a.id, 'upsert');
+      (a.purchases || []).forEach(function (p) { touch('purchase', p.id, 'upsert'); });
+    });
+  }
 
   function num(v, fallback) {
     if (v === '' || v === null || v === undefined) return fallback === undefined ? 0 : fallback;
@@ -182,6 +227,7 @@
     DB.advances.push(advance);
     var res = save();
     if (!res.ok) { DB.advances.pop(); return res; }
+    touch('advance', advance.id, 'upsert');
     return { ok: true, advance: advance };
   }
 
@@ -192,6 +238,8 @@
     a.closedAt = nowISO();
     var res = save();
     if (!res.ok) { a.closedAt = null; return res; }
+    touch('advance', a.id, 'upsert');
+    logEvent('قفل', 'advance', 'عهدة رقم ' + a.no);
     return { ok: true, advance: a };
   }
 
@@ -200,9 +248,17 @@
     if (!a) return { ok: false, error: 'العهدة غير موجودة' };
     if (isClosed(a)) return { ok: false, error: 'لا يمكن حذف عهدة مقفولة' };
     if ((a.purchases || []).length > 0) return { ok: false, error: 'احذف المشتريات أولاً أو اقفل العهدة' };
+    var serverId = a.serverId || null;
+    var kids = (a.purchases || []).map(function (p) { return { id: p.id, serverId: p.serverId || null }; });
     DB.advances = DB.advances.filter(function (x) { return x.id !== id; });
     var res = save();
-    return res.ok ? { ok: true } : res;
+    if (!res.ok) return res;
+    /* Soft delete: the row is marked on the server, never removed, so the
+       other device learns about it instead of resurrecting it. */
+    kids.forEach(function (p) { tomb('purchase', p.id, p.serverId); });
+    tomb('advance', id, serverId);
+    touch('advance', id, 'delete');
+    return { ok: true };
   }
 
   function addPurchase(advanceId, data) {
@@ -224,6 +280,7 @@
     a.purchases.push(p);
     var res = save();
     if (!res.ok) { a.purchases.pop(); return res; }
+    touch('purchase', p.id, 'upsert');
     return { ok: true, purchase: p, advance: a };
   }
 
@@ -246,6 +303,7 @@
     p.category = str(data.category) || p.category || 'أخرى';
     var res = save();
     if (!res.ok) { p.name = before.name; p.price = before.price; p.category = before.category; return res; }
+    touch('purchase', p.id, 'upsert');
     return { ok: true, purchase: p };
   }
 
@@ -254,10 +312,15 @@
     if (!a) return { ok: false, error: 'العهدة غير موجودة' };
     if (isClosed(a)) return { ok: false, error: 'العهدة مقفولة' };
     var before = a.purchases.length;
+    var gone = null;
+    a.purchases.forEach(function (p) { if (p.id === purchaseId) gone = p; });
     a.purchases = a.purchases.filter(function (p) { return p.id !== purchaseId; });
     if (a.purchases.length === before) return { ok: false, error: 'الصنف غير موجود' };
     var res = save();
-    return res.ok ? { ok: true } : res;
+    if (!res.ok) return res;
+    tomb('purchase', purchaseId, gone ? (gone.serverId || null) : null);
+    touch('purchase', purchaseId, 'delete');
+    return { ok: true };
   }
 
   /* ---------- settings ---------- */
@@ -366,7 +429,9 @@
       added += 1;
     });
     var res = save();
-    return res.ok ? { ok: true, added: added } : res;
+    if (!res.ok) return res;
+    queueAll();
+    return { ok: true, added: added };
   }
 
   /* ---------- backup ---------- */
@@ -399,7 +464,9 @@
     }
     load();
     var res = save();
-    return res.ok ? { ok: true, count: DB.advances.length } : res;
+    if (!res.ok) return res;
+    queueAll();
+    return { ok: true, count: DB.advances.length };
   }
 
   function resetAll() {
@@ -448,6 +515,7 @@
     deleteAdvance: deleteAdvance,
     importAdvance: importAdvance,
     importMany: importMany,
+    logEntries: logEntries,
     addPurchase: addPurchase,
     updatePurchase: updatePurchase,
     deletePurchase: deletePurchase,

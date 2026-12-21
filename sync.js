@@ -5,28 +5,26 @@
    keeps the whole register in localStorage, and this file moves changes to
    and from Postgres when there is a network and a signed-in account.
 
-   Rules it follows, all chosen so that a phone with no signal can never lose
-   or silently overwrite the user's money records:
+   Rules it follows, all chosen so a phone with no signal can never lose or
+   silently overwrite the user's money records:
 
    1. Local first. Every write lands on the device before anything is sent.
       A change is queued in an outbox and pushed when possible.
    2. Pull before push when the device is empty, so a fresh phone fills up
       instead of pushing an empty register over the real one.
-   3. updated_at comes from the server clock (a trigger sets it), never from
-      the device. Merge decisions use it, so a wrong phone clock cannot win.
-   4. Deletes are soft. A row is marked deleted_at and stays in the database,
-      so a delete on one device can reach the other instead of being
-      resurrected by the next pull.
-   5. A row changed on both devices is a conflict: the local edit is kept,
+   3. A device that already holds a register pushes it up once, on first
+      sign-in, so existing work is not stranded on the phone.
+   4. updated_at comes from the server clock (a trigger sets it), never from
+      the device, so a wrong phone clock cannot win a merge.
+   5. Deletes are soft. A row is marked deleted_at and stays in the database,
+      so a delete on one device reaches the other instead of being undone by
+      the next pull.
+   6. A row changed on both devices is a conflict: the local edit is kept and
       pushed, and the pair is written to a conflict log the user can read.
-      Nothing is discarded without a trace.
    ========================================================================== */
 (function (global) {
   'use strict';
 
-  /* The project this app was built against. The publishable key is safe to
-     ship in the app: it carries no privileges beyond what row level security
-     allows, and every row is fenced to its owner. */
   var URL_BASE = 'https://ihvdiuhopzgzawkjymap.supabase.co';
   var API_KEY = 'sb_publishable_zXtPJupjKYbT80oADy-vEw_EaQ0ijpT';
 
@@ -39,21 +37,12 @@
   };
 
   var SYNC_INTERVAL_MS = 90000;
-  var PULL_OVERLAP_MS = 5000;   /* re-read a few seconds on every incremental pull */
+  var PULL_OVERLAP_MS = 5000;
   var MAX_CONFLICTS = 50;
 
-  var state = {
-    busy: false,
-    status: 'off',      /* off | signedout | idle | syncing | error | offline */
-    message: '',
-    lastError: '',
-    timer: null,
-    debounce: null
-  };
+  var state = { busy: false, status: 'off', lastError: '', timer: null, debounce: null };
 
-  /* ---------- small helpers ---------- */
-
-  function $(id) { return document.getElementById(id); }
+  /* ---------- storage ---------- */
 
   function read(key, fallback) {
     try {
@@ -86,19 +75,6 @@
 
   function nowISO() { return new Date().toISOString(); }
 
-  function iso(ms) {
-    var d = new Date(ms);
-    return isNaN(d.getTime()) ? '' : d.toISOString();
-  }
-
-  function fmtWhen(isoStr) {
-    if (!isoStr) return '';
-    var d = new Date(isoStr);
-    if (isNaN(d.getTime())) return '';
-    var p = function (n) { return String(n).padStart(2, '0'); };
-    return p(d.getHours()) + ':' + p(d.getMinutes()) + '  ' + p(d.getDate()) + '/' + p(d.getMonth() + 1);
-  }
-
   /* ---------- session ---------- */
 
   function session() {
@@ -109,12 +85,13 @@
 
   function saveSession(payload) {
     if (!payload || !payload.access_token) return null;
+    var prev = session() || {};
     var s = {
       access_token: payload.access_token,
       refresh_token: payload.refresh_token || '',
       expires_at: payload.expires_at ? payload.expires_at * 1000 : Date.now() + 3000000,
-      email: (payload.user && payload.user.email) || (session() || {}).email || '',
-      user_id: (payload.user && payload.user.id) || (session() || {}).user_id || ''
+      email: (payload.user && payload.user.email) || prev.email || '',
+      user_id: (payload.user && payload.user.id) || prev.user_id || ''
     };
     write(K.session, s);
     return s;
@@ -125,13 +102,24 @@
   /* ---------- http ---------- */
 
   function headers(token, extra) {
-    var h = {
-      'apikey': API_KEY,
-      'Content-Type': 'application/json'
-    };
+    var h = { 'apikey': API_KEY, 'Content-Type': 'application/json' };
     if (token) h['Authorization'] = 'Bearer ' + token;
     if (extra) for (var k in extra) if (extra.hasOwnProperty(k)) h[k] = extra[k];
     return h;
+  }
+
+  function parseBody(r) {
+    return r.text().then(function (t) {
+      var data = null;
+      try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+      if (!r.ok) {
+        var msg = (data && (data.msg || data.error_description || data.error || data.message || data.hint)) || ('HTTP ' + r.status);
+        var err = new Error(msg);
+        err.status = r.status;
+        throw err;
+      }
+      return data;
+    });
   }
 
   function authCall(path, body) {
@@ -139,38 +127,23 @@
       method: 'POST',
       headers: headers(null),
       body: JSON.stringify(body || {})
-    }).then(function (r) {
-      return r.text().then(function (t) {
-        var data = null;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
-        if (!r.ok) {
-          var msg = (data && (data.msg || data.error_description || data.error || data.message)) || ('HTTP ' + r.status);
-          var err = new Error(msg);
-          err.status = r.status;
-          throw err;
-        }
-        return data;
-      });
-    });
+    }).then(parseBody);
   }
 
   function refreshSession() {
     var s = session();
-    if (!s || !s.refresh_token) return Promise.reject(new Error('no session'));
+    if (!s || !s.refresh_token) return Promise.reject(new Error('انتهت الجلسة'));
     return authCall('/auth/v1/token?grant_type=refresh_token', { refresh_token: s.refresh_token })
       .then(function (payload) { return saveSession(payload); });
   }
 
   function ensureToken() {
     var s = session();
-    if (!s) return Promise.reject(new Error('not signed in'));
+    if (!s) return Promise.reject(new Error('لم تسجل الدخول'));
     if (s.expires_at && s.expires_at - Date.now() > 60000) return Promise.resolve(s.access_token);
     return refreshSession().then(function (fresh) { return fresh.access_token; });
   }
 
-  /* One REST call as the signed-in user. A 401 refreshes the token once and
-     retries, which is what makes a phone that has been asleep for a day work
-     again without asking for the password. */
   function rest(path, options, retried) {
     options = options || {};
     return ensureToken().then(function (token) {
@@ -183,17 +156,7 @@
       if (r.status === 401 && !retried) {
         return refreshSession().then(function () { return rest(path, options, true); });
       }
-      return r.text().then(function (t) {
-        var data = null;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
-        if (!r.ok) {
-          var msg = (data && (data.message || data.hint || data.error)) || ('HTTP ' + r.status);
-          var err = new Error(msg);
-          err.status = r.status;
-          throw err;
-        }
-        return data;
-      });
+      return parseBody(r);
     });
   }
 
@@ -207,8 +170,8 @@
     var list = outbox().filter(function (e) { return !(e.kind === kind && e.id === id); });
     list.push({ kind: kind, id: id, op: op || 'upsert', ts: nowISO() });
     setOutbox(list);
-    updatePill();
-    schedule(1500);
+    paint();
+    if (session()) schedule(1500);
   }
 
   function dequeue(kind, id) {
@@ -219,9 +182,9 @@
     return outbox().some(function (e) { return e.kind === kind && e.id === id; });
   }
 
-  function pendingCount() { return outbox().length; }
+  function pendingCount() { return outbox().length + tombstones().length; }
 
-  /* ---------- tombstones (soft deletes waiting to be sent) ---------- */
+  /* ---------- tombstones ---------- */
 
   function tombstones() { return read(K.tombs, []); }
   function setTombstones(list) { write(K.tombs, list); }
@@ -236,20 +199,16 @@
     setTombstones(tombstones().filter(function (t) { return !(t.kind === kind && t.id === id); }));
   }
 
-  /* ---------- conflict log ---------- */
+  /* ---------- conflicts ---------- */
 
   function conflicts() { return read(K.conflicts, []); }
 
   function logConflict(kind, id, local, server, fields) {
     var list = conflicts();
     list.unshift({
-      at: nowISO(),
-      kind: kind,
-      id: id,
+      at: nowISO(), kind: kind, id: id, fields: fields,
       label: kind === 'advance' ? ('عهدة ' + (local.no || '')) : (local.name || ''),
-      fields: fields,
-      local: local,
-      server: server
+      local: local, server: server
     });
     write(K.conflicts, list.slice(0, MAX_CONFLICTS));
   }
@@ -283,17 +242,11 @@
     };
   }
 
-  function allPurchases() {
-    var out = [];
-    (Store.DB.advances || []).forEach(function (a) {
-      (a.purchases || []).forEach(function (p) { out.push({ advance: a, purchase: p }); });
-    });
-    return out;
-  }
-
   function findPurchase(id) {
     var hit = null;
-    allPurchases().forEach(function (x) { if (x.purchase.id === id) hit = x; });
+    (Store.DB.advances || []).forEach(function (a) {
+      (a.purchases || []).forEach(function (p) { if (p.id === id) hit = { advance: a, purchase: p }; });
+    });
     return hit;
   }
 
@@ -356,12 +309,16 @@
 
   function pushAll() {
     var entries = outbox();
-    if (!entries.length && !tombstones().length) return Promise.resolve();
+    var tombs = tombstones();
+    if (!entries.length && !tombs.length) return Promise.resolve();
 
-    /* advances first: a purchase cannot be sent before its parent exists */
     var advanceIds = [];
     entries.forEach(function (e) {
       if (e.kind === 'advance' && e.op !== 'delete' && advanceIds.indexOf(e.id) === -1) advanceIds.push(e.id);
+    });
+    var purchaseIds = [];
+    entries.forEach(function (e) {
+      if (e.kind === 'purchase' && e.op !== 'delete' && purchaseIds.indexOf(e.id) === -1) purchaseIds.push(e.id);
     });
 
     var chain = Promise.resolve();
@@ -369,13 +326,8 @@
       chain = chain.then(function () {
         var a = Store.advanceById(id);
         if (!a) { dequeue('advance', id); return null; }
-        return pushAdvance(a).catch(function (err) { throw err; });
+        return pushAdvance(a);
       });
-    });
-
-    var purchaseIds = [];
-    entries.forEach(function (e) {
-      if (e.kind === 'purchase' && e.op !== 'delete' && purchaseIds.indexOf(e.id) === -1) purchaseIds.push(e.id);
     });
     purchaseIds.forEach(function (id) {
       chain = chain.then(function () {
@@ -384,25 +336,20 @@
         return pushPurchase(entry);
       });
     });
-
-    tombstones().forEach(function (t) {
+    tombs.forEach(function (t) {
       chain = chain.then(function () { return pushDelete(t); });
     });
-
-    return chain.then(function () {
-      if (Store.save) Store.save();
-    });
+    return chain.then(function () { if (Store.save) Store.save(); });
   }
 
   /* ---------- pull ---------- */
 
   function mergeAdvanceRow(row) {
     var local = findAdvanceByClientId(row.client_id) || findAdvanceByServerId(row.id);
-    var changed = false;
 
     if (!local) {
       if (row.deleted_at) return false;
-      local = {
+      Store.DB.advances.push({
         id: row.client_id || ('adv_' + String(row.id).slice(0, 8)),
         serverId: row.id,
         no: row.no || '',
@@ -413,8 +360,7 @@
         closedAt: row.closed_at || null,
         updatedAt: row.updated_at,
         purchases: []
-      };
-      Store.DB.advances.push(local);
+      });
       return true;
     }
 
@@ -423,7 +369,8 @@
 
     if (row.deleted_at) {
       if (dirty) {
-        logConflict('advance', local.id, { no: local.no, amount: local.amount, deleted_at: null },
+        logConflict('advance', local.id,
+          { no: local.no, amount: local.amount, deleted_at: null },
           { no: row.no, amount: row.amount, deleted_at: row.deleted_at }, ['deleted_at']);
         return false;
       }
@@ -444,7 +391,7 @@
           { no: row.no, amount: row.amount, recipient: row.recipient, project: row.project, closed_at: row.closed_at },
           fields);
       }
-      return false;   /* local stays, and the outbox will push it */
+      return false;
     }
 
     if (!dirty && serverNewer) {
@@ -459,16 +406,17 @@
       return true;
     }
 
-    if (!local.serverId) { local.serverId = row.id; changed = true; }
-    return changed;
+    if (!local.serverId) { local.serverId = row.id; return true; }
+    return false;
   }
 
   function mergePurchaseRow(row) {
     var parent = findAdvanceByServerId(row.advance_id);
     if (!parent) return false;
+    parent.purchases = parent.purchases || [];
 
     var local = null;
-    (parent.purchases || []).forEach(function (p) {
+    parent.purchases.forEach(function (p) {
       if ((row.client_id && p.id === row.client_id) || p.serverId === row.id) local = p;
     });
 
@@ -491,7 +439,8 @@
 
     if (row.deleted_at) {
       if (dirty) {
-        logConflict('purchase', local.id, { name: local.name, price: local.price, deleted_at: null },
+        logConflict('purchase', local.id,
+          { name: local.name, price: local.price, deleted_at: null },
           { name: row.name, price: row.price, deleted_at: row.deleted_at }, ['deleted_at']);
         return false;
       }
@@ -554,14 +503,33 @@
 
       if (changed) {
         Store.save();
-        try { document.dispatchEvent(new Event('ohda-synced')); } catch (e) { /* older webview */ }
+        try { document.dispatchEvent(new Event('ohda-synced')); } catch (e) { /* old webview */ }
       }
+      return advRows.length + purRows.length;
     });
   }
 
-  /* ---------- the whole cycle ---------- */
+  /* First sync after signing in on a device that already holds a register:
+     send that register up instead of leaving it stranded on the phone. */
+  function bootstrap() {
+    var meta = read(K.meta, {});
+    if (meta.bootstrapped) return Promise.resolve();
+    return pull().then(function (pulled) {
+      if (!pulled && (Store.DB.advances || []).length) {
+        (Store.DB.advances || []).forEach(function (a) {
+          enqueue('advance', a.id, 'upsert');
+          (a.purchases || []).forEach(function (p) { enqueue('purchase', p.id, 'upsert'); });
+        });
+      }
+      meta.bootstrapped = true;
+      write(K.meta, meta);
+      return pushAll();
+    });
+  }
 
-  function syncNow(reason) {
+  /* ---------- the cycle ---------- */
+
+  function syncNow() {
     if (state.busy) return Promise.resolve();
     if (!session()) { setStatus('signedout'); return Promise.resolve(); }
     if (!navigator.onLine) { setStatus('offline'); return Promise.resolve(); }
@@ -569,69 +537,68 @@
     state.busy = true;
     setStatus('syncing');
 
-    /* Pull first when this device has nothing of its own to send, so a new
-       phone fills with the register instead of overwriting it with an empty one. */
-    var start = (pendingCount() === 0 && (Store.DB.advances || []).length === 0)
-      ? pull().then(pushAll)
-      : pushAll().then(pull);
+    var empty = (Store.DB.advances || []).length === 0 && pendingCount() === 0;
 
-    return start.then(function () {
-      state.lastError = '';
-      var meta = read(K.meta, {});
-      meta.lastSyncAt = nowISO();
-      write(K.meta, meta);
-      setStatus('idle');
-    }).catch(function (err) {
-      state.lastError = err && err.message ? err.message : String(err);
-      setStatus('error');
-    }).then(function () {
-      state.busy = false;
-    });
+    return bootstrap()
+      .then(function () { return empty ? pull().then(pushAll) : pushAll().then(pull); })
+      .then(function () {
+        state.lastError = '';
+        var meta = read(K.meta, {});
+        meta.lastSyncAt = nowISO();
+        write(K.meta, meta);
+        setStatus('idle');
+      })
+      .catch(function (err) {
+        state.lastError = err && err.message ? err.message : String(err);
+        setStatus('error');
+      })
+      .then(function () {
+        state.busy = false;
+        paint();
+      });
   }
 
   function schedule(ms) {
     if (state.debounce) clearTimeout(state.debounce);
     state.debounce = setTimeout(function () {
       state.debounce = null;
-      syncNow('change');
-    }, ms || 2000);
+      syncNow();
+    }, ms || 2500);
   }
 
-  /* ---------- status pill ---------- */
+  /* ---------- status ---------- */
 
-  function setStatus(s) {
-    state.status = s;
-    var el = $('syncPill');
+  function setStatus(s) { state.status = s; paint(); }
+
+  function statusText() {
+    if (!session()) return 'بدون حساب';
+    if (state.status === 'syncing') return 'جارٍ المزامنة…';
+    if (state.status === 'offline') return 'غير متصل';
+    if (state.status === 'error') return 'تعذرت المزامنة';
+    if (pendingCount()) return 'بانتظار الإرسال ' + pendingCount();
+    return 'متزامن';
+  }
+
+  function paint() {
+    var el = document.getElementById('syncPill');
     if (!el) return;
-
     if (!session()) { el.hidden = true; return; }
-
-    var text = '';
-    var tone = '';
-    if (s === 'syncing') { text = 'جارٍ المزامنة…'; tone = 'busy'; }
-    else if (s === 'offline') { text = 'غير متصل'; tone = 'warn'; }
-    else if (s === 'error') { text = 'تعذرت المزامنة'; tone = 'err'; }
-    else {
-      var meta = read(K.meta, {});
-      text = pendingCount() > 0 ? ('بانتظار الإرسال ' + pendingCount()) : 'متزامن';
-      tone = pendingCount() > 0 ? 'warn' : 'ok';
-      if (s === 'idle' && meta.lastSyncAt) el.title = 'آخر مزامنة ' + fmtWhen(meta.lastSyncAt);
-    }
     el.hidden = false;
-    el.textContent = text;
-    el.setAttribute('data-tone', tone);
+    el.textContent = statusText();
+    el.setAttribute('data-tone',
+      state.status === 'error' ? 'err' :
+      (state.status === 'offline' || pendingCount()) ? 'warn' :
+      state.status === 'syncing' ? 'busy' : 'ok');
   }
 
-  function updatePill() { setStatus(state.status === 'off' ? 'idle' : state.status); }
-
-  /* ---------- account actions ---------- */
+  /* ---------- account ---------- */
 
   function signIn(email, password) {
     return authCall('/auth/v1/token?grant_type=password', { email: email, password: password })
       .then(function (payload) {
         saveSession(payload);
         write(K.meta, {});
-        return syncNow('signin').then(function () { return true; });
+        return syncNow().then(function () { return true; });
       });
   }
 
@@ -640,11 +607,10 @@
       .then(function (payload) {
         if (payload && payload.access_token) {
           saveSession(payload);
-          return syncNow('signup').then(function () { return true; });
+          write(K.meta, {});
+          return syncNow().then(function () { return true; });
         }
-        /* Email confirmation is off in this project, so this should not
-           happen; if it ever is on, say so instead of pretending. */
-        throw new Error('تم إنشاء الحساب. افتح البريد لتأكيده ثم سجّل الدخول.');
+        throw new Error('تم إنشاء الحساب. أكّد البريد ثم سجّل الدخول.');
       });
   }
 
@@ -654,166 +620,27 @@
     setStatus('off');
   }
 
-  /* ---------- screens ---------- */
-
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
-  function openSheet(html) {
-    $('sheet').innerHTML = html;
-    $('overlay').hidden = false;
-    document.body.style.overflow = 'hidden';
-  }
-
-  function closeSheet() {
-    $('overlay').hidden = true;
-    $('sheet').innerHTML = '';
-    document.body.style.overflow = '';
-  }
-
-  function head(title) {
-    return '<div class="sheet-head"><h2>' + esc(title) + '</h2>' +
-      '<button type="button" class="icon-btn" data-act="close-sheet" aria-label="إغلاق">✕</button></div>';
-  }
-
-  function openSyncSheet() {
-    var s = session();
-    var meta = read(K.meta, {});
-    var pend = pendingCount();
-    var conf = conflicts().length;
-
-    if (!s) {
-      openSheet(
-        head('المزامنة بين الأجهزة') +
-        '<div class="sheet-card">' +
-          '<p class="hint">التطبيق يعمل بدون حساب. الحساب يجعل نفس العهد تظهر على أكثر من جهاز.</p>' +
-          '<div class="field"><label for="syncEmail">البريد الإلكتروني</label>' +
-            '<input type="email" id="syncEmail" autocomplete="email" dir="ltr" /></div>' +
-          '<div class="field"><label for="syncPass">كلمة السر</label>' +
-            '<input type="password" id="syncPass" autocomplete="current-password" dir="ltr" /></div>' +
-          '<button type="button" class="btn btn-primary btn-block" id="syncDoSignIn">تسجيل الدخول</button>' +
-          '<button type="button" class="btn btn-outline btn-block" id="syncDoSignUp" style="margin-top:8px">إنشاء حساب جديد</button>' +
-          '<p class="hint" id="syncAuthMsg" style="text-align:center"></p>' +
-        '</div>'
-      );
-      setTimeout(function () {
-        var msg = $('syncAuthMsg');
-        function busy(on) {
-          var a = $('syncDoSignIn'), b = $('syncDoSignUp');
-          if (a) a.disabled = on;
-          if (b) b.disabled = on;
-          if (msg && on) msg.textContent = 'جارٍ…';
-        }
-        function done(err) {
-          busy(false);
-          if (err) { if (msg) msg.textContent = err.message || 'تعذر'; return; }
-          closeSheet();
-          setStatus('idle');
-          try { document.dispatchEvent(new Event('ohda-synced')); } catch (e) { /* ignore */ }
-        }
-        var si = $('syncDoSignIn'), su = $('syncDoSignUp');
-        if (si) si.onclick = function () {
-          var email = ($('syncEmail').value || '').trim();
-          var pass = $('syncPass').value || '';
-          if (!email || !pass) { if (msg) msg.textContent = 'اكتب البريد وكلمة السر'; return; }
-          busy(true);
-          signIn(email, pass).then(function () { done(null); }).catch(done);
-        };
-        if (su) su.onclick = function () {
-          var email = ($('syncEmail').value || '').trim();
-          var pass = $('syncPass').value || '';
-          if (!email || pass.length < 6) { if (msg) msg.textContent = 'اكتب بريداً وكلمة سر من ٦ أحرف على الأقل'; return; }
-          busy(true);
-          signUp(email, pass).then(function () { done(null); }).catch(done);
-        };
-      }, 40);
-      return;
-    }
-
-    openSheet(
-      head('المزامنة بين الأجهزة') +
-      '<div class="sheet-card">' +
-        '<div class="row-line"><span>الحساب</span><b dir="ltr">' + esc(s.email || '') + '</b></div>' +
-        '<div class="row-line"><span>الحالة</span><b>' + esc(statusLabel()) + '</b></div>' +
-        '<div class="row-line"><span>آخر مزامنة</span><b>' + esc(fmtWhen(meta.lastSyncAt) || 'لم تتم بعد') + '</b></div>' +
-        '<div class="row-line"><span>بانتظار الإرسال</span><b>' + pend + '</b></div>' +
-        '<button type="button" class="btn btn-primary btn-block" id="syncNowBtn" style="margin-top:8px">مزامنة الآن</button>' +
-        (conf ? '<button type="button" class="btn btn-outline btn-block" id="syncConfBtn" style="margin-top:8px">سجل التعارضات (' + conf + ')</button>' : '') +
-        '<button type="button" class="btn btn-outline btn-block" id="syncOutBtn" style="margin-top:8px">تسجيل الخروج</button>' +
-        '<p class="hint" id="syncMsg" style="text-align:center">' + esc(state.lastError || '') + '</p>' +
-      '</div>'
-    );
-
-    setTimeout(function () {
-      var btn = $('syncNowBtn');
-      var msg = $('syncMsg');
-      if (btn) btn.onclick = function () {
-        btn.disabled = true;
-        if (msg) msg.textContent = 'جارٍ…';
-        syncNow('manual').then(function () {
-          btn.disabled = false;
-          openSyncSheet();
-        });
-      };
-      var out = $('syncOutBtn');
-      if (out) out.onclick = function () { signOut(); closeSheet(); };
-      var cf = $('syncConfBtn');
-      if (cf) cf.onclick = openConflictSheet;
-    }, 40);
-  }
-
-  function statusLabel() {
-    if (state.status === 'syncing') return 'جارٍ المزامنة…';
-    if (state.status === 'offline') return 'غير متصل';
-    if (state.status === 'error') return 'تعذرت المزامنة';
-    return pendingCount() ? 'بانتظار الإرسال' : 'متزامن';
-  }
-
-  function openConflictSheet() {
-    var list = conflicts();
-    var body = list.length ? list.map(function (c) {
-      return '<div class="sheet-card">' +
-        '<div class="row-line"><span>' + (c.kind === 'advance' ? 'عهدة' : 'صنف') + '</span><b>' + esc(c.label) + '</b></div>' +
-        '<div class="row-line"><span>الوقت</span><b>' + esc(fmtWhen(c.at)) + '</b></div>' +
-        '<div class="row-line"><span>الحقول</span><b>' + esc((c.fields || []).join(', ')) + '</b></div>' +
-        '<p class="hint">احتُفظ بتعديل هذا الجهاز وأُرسل. القيمة الأخرى كانت: ' +
-        esc(JSON.stringify(c.server)) + '</p>' +
-        '</div>';
-    }).join('') : '<p class="empty">لا توجد تعارضات.</p>';
-
-    openSheet(head('سجل التعارضات') + body);
-  }
+  function lastSyncAt() { return read(K.meta, {}).lastSyncAt || null; }
+  function lastError() { return state.lastError; }
 
   /* ---------- wiring ---------- */
 
   function init() {
     if (!Store) return;
-    Store.onChange(function () {
-      if (session()) schedule(2500);
-    });
+    Store.onChange(function () { if (session()) schedule(); });
 
-    window.addEventListener('online', function () { if (session()) syncNow('online'); });
+    window.addEventListener('online', function () { if (session()) syncNow(); });
     window.addEventListener('offline', function () { if (session()) setStatus('offline'); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && session()) syncNow('visible');
+      if (document.visibilityState === 'visible' && session()) syncNow();
     });
 
-    var pill = $('syncPill');
-    if (pill) {
-      pill.style.cursor = 'pointer';
-      pill.addEventListener('click', openSyncSheet);
-    }
-
     setStatus(session() ? 'idle' : 'off');
-
-    if (session()) syncNow('start');
+    if (session()) syncNow();
 
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(function () {
-      if (session() && document.visibilityState === 'visible') syncNow('timer');
+      if (session() && document.visibilityState === 'visible') syncNow();
     }, SYNC_INTERVAL_MS);
   }
 
@@ -822,14 +649,14 @@
     syncNow: syncNow,
     enqueue: enqueue,
     addTombstone: addTombstone,
-    openSheet: openSyncSheet,
     signIn: signIn,
     signUp: signUp,
     signOut: signOut,
-    status: function () { return state.status; },
+    session: session,
+    statusText: statusText,
     pending: pendingCount,
     conflicts: conflicts,
-    session: session,
-    _uuid: uuid
+    lastSyncAt: lastSyncAt,
+    lastError: lastError
   };
 })(window);

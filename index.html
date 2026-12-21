@@ -15,6 +15,34 @@
 
 <div class="app no-print" id="app">
 
+  <!-- ================= الدخول ================= -->
+  <section class="view" id="view-auth">
+    <div class="auth-wrap">
+      <div class="auth-brand">
+        <div class="auth-logo">عهدة</div>
+        <p class="auth-tag">سجل العهد النقدية والمصروفات</p>
+      </div>
+
+      <div class="card auth-card">
+        <div class="card-head"><h2>تسجيل الدخول</h2></div>
+        <div class="field">
+          <label for="authEmail">البريد الإلكتروني</label>
+          <input type="email" id="authEmail" dir="ltr" autocomplete="email" inputmode="email" placeholder="name@example.com" />
+        </div>
+        <div class="field">
+          <label for="authPass">كلمة السر</label>
+          <input type="password" id="authPass" dir="ltr" autocomplete="current-password" placeholder="••••••••" />
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="btnSignIn">دخول</button>
+        <button type="button" class="btn btn-outline btn-block" id="btnSignUp" style="margin-top:8px">إنشاء حساب جديد</button>
+        <p class="hint" id="authMsg" style="text-align:center;min-height:18px"></p>
+      </div>
+
+      <button type="button" class="btn btn-ghost btn-block" id="btnSkipAuth">المتابعة بدون حساب (يعمل بدون إنترنت)</button>
+      <p class="hint" style="text-align:center">بدون حساب تبقى كل البيانات على هذا الجهاز فقط. الحساب يجعل نفس العهد تظهر على جهاز آخر.</p>
+    </div>
+  </section>
+
   <!-- ================= الرئيسية ================= -->
   <section class="view active" id="view-home">
     <header class="app-bar">
@@ -23,7 +51,6 @@
         <p id="homeSub">سجل العهد والمصروفات</p>
       </div>
       <span class="pill" id="syncPill" hidden>متزامن</span>
-      <button type="button" class="icon-btn" id="btnSettings" aria-label="الإعدادات" title="الإعدادات">⚙️</button>
     </header>
 
     <div class="strip-card">
@@ -31,32 +58,28 @@
       <div class="stat-strip" id="homeStats"></div>
     </div>
 
-    <button type="button" class="btn btn-primary btn-xl" id="btnOpenAdvance">فتح عهدة</button>
-
-    <div class="card" id="openCard">
-      <div class="card-head">
-        <h2>العهد المفتوحة</h2>
-        <span class="badge" id="openBadge">0</span>
-      </div>
-      <div class="list" id="openList"></div>
-      <p class="empty" id="openEmpty" hidden>لا توجد عهد مفتوحة. اضغط «فتح عهدة» للبدء.</p>
-    </div>
+    <button type="button" class="btn btn-primary btn-xl" id="btnOpenAdvance">فتح عهدة جديدة</button>
 
     <div class="card">
       <div class="card-head">
-        <h2>العهد المقفولة</h2>
-        <span class="badge badge-muted" id="closedBadge">0</span>
+        <h2>العهد</h2>
+        <span class="badge" id="advBadge">0</span>
+      </div>
+      <div class="filter-row" id="advFilter">
+        <button type="button" class="chip-btn active" data-filter="all">الكل</button>
+        <button type="button" class="chip-btn" data-filter="open">مفتوحة</button>
+        <button type="button" class="chip-btn" data-filter="closed">مقفولة</button>
       </div>
       <div class="search-wrap">
         <span class="search-icon" aria-hidden="true">🔍</span>
-        <input type="search" class="search" id="closedSearch" placeholder="بحث بالرقم أو الاسم أو المشروع أو التاريخ" autocomplete="off" />
+        <input type="search" class="search" id="advSearch" placeholder="بحث بالرقم أو الاسم أو المشروع أو التاريخ" autocomplete="off" />
       </div>
-      <div class="list" id="closedList"></div>
-      <p class="empty" id="closedEmpty" hidden>لا توجد عهد مقفولة بعد.</p>
+      <div class="list" id="advList"></div>
+      <p class="empty" id="advEmpty" hidden>لا توجد عهد بعد. اضغط «فتح عهدة جديدة» للبدء.</p>
     </div>
   </section>
 
-  <!-- ================= شاشة العهدة ================= -->
+  <!-- ================= تفاصيل العهدة ================= -->
   <section class="view" id="view-detail">
     <header class="app-bar app-bar-detail">
       <button type="button" class="btn btn-back" id="btnBack">رجوع</button>
@@ -65,6 +88,57 @@
     </header>
     <div id="detailBody"></div>
   </section>
+
+  <!-- ================= إضافة مصروف ================= -->
+  <section class="view" id="view-capture">
+    <header class="app-bar app-bar-detail">
+      <button type="button" class="btn btn-back" id="btnCaptureBack">رجوع</button>
+      <h1 class="detail-title">إضافة مصروف</h1>
+    </header>
+    <div id="captureBody"></div>
+  </section>
+
+  <!-- ================= الموافقات ================= -->
+  <section class="view" id="view-approvals">
+    <header class="app-bar">
+      <div class="app-bar-title"><h1>الموافقات</h1><p>مراجعة العهد قبل قفلها</p></div>
+    </header>
+    <div id="approvalsBody"></div>
+  </section>
+
+  <!-- ================= التقارير ================= -->
+  <section class="view" id="view-reports">
+    <header class="app-bar">
+      <div class="app-bar-title"><h1>التقارير</h1><p>ملخص المصروفات</p></div>
+    </header>
+    <div id="reportsBody"></div>
+  </section>
+
+  <!-- ================= الإعدادات ================= -->
+  <section class="view" id="view-settings">
+    <header class="app-bar">
+      <div class="app-bar-title"><h1>الإعدادات</h1><p id="settingsSub">الحساب والبيانات</p></div>
+    </header>
+    <div id="settingsBody"></div>
+  </section>
+
+  <!-- ================= سجل التغييرات ================= -->
+  <section class="view" id="view-log">
+    <header class="app-bar app-bar-detail">
+      <button type="button" class="btn btn-back" id="btnLogBack">رجوع</button>
+      <h1 class="detail-title">سجل التغييرات</h1>
+    </header>
+    <div id="logBody"></div>
+  </section>
+
+  <!-- ================= شريط التنقل ================= -->
+  <nav class="tabbar" id="tabbar" hidden>
+    <button type="button" class="tab" data-tab="home"><span class="tab-ico">📋</span><span class="tab-lbl">الرئيسية</span></button>
+    <button type="button" class="tab" data-tab="approvals"><span class="tab-ico">✔</span><span class="tab-lbl">الموافقات</span></button>
+    <button type="button" class="tab tab-center" data-tab="capture" aria-label="إضافة مصروف"><span class="tab-fab">＋</span></button>
+    <button type="button" class="tab" data-tab="reports"><span class="tab-ico">📊</span><span class="tab-lbl">التقارير</span></button>
+    <button type="button" class="tab" data-tab="settings"><span class="tab-ico">⚙️</span><span class="tab-lbl">الإعدادات</span></button>
+  </nav>
 
 </div>
 
@@ -82,6 +156,7 @@
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="store.js"></script>
 <script src="import.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

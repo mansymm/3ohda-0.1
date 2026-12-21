@@ -5,7 +5,7 @@
   'use strict';
 
   var S = window.Store;
-  var ui = { view: 'home', detailId: null, closedQuery: '' };
+  var ui = { view: 'home', detailId: null, query: '', filter: 'all', captureAdvanceId: null, skippedAuth: false };
 
   /* ---------- helpers ---------- */
 
@@ -128,65 +128,52 @@
   /* ---------- rendering: home ---------- */
 
   function renderHome() {
+    var totals = S.totals();
     var open = S.openAdvances();
     var closed = S.closedAdvances();
-    var totals = S.totals();
 
     $('homeSub').textContent = (S.DB.settings.companyName || 'سجل العهد والمصروفات');
 
     $('homeStats').innerHTML =
-      '<div class="stat"><span class="stat-num">' + open.length + '</span><span class="stat-lbl">عدد العهد</span></div>' +
+      '<div class="stat"><span class="stat-num">' + open.length + '</span><span class="stat-lbl">عهد مفتوحة</span></div>' +
       '<div class="stat"><span class="stat-num">' + money(totals.openSpent) + '</span><span class="stat-lbl">المصروف</span></div>' +
       '<div class="stat"><span class="stat-num' + (totals.openRemaining < 0 ? ' neg' : '') + '">' +
         money(totals.openRemaining) + '</span><span class="stat-lbl">المتبقي</span></div>';
 
-    $('openBadge').textContent = open.length;
-    $('closedBadge').textContent = closed.length;
+    var base = ui.filter === 'open' ? open : (ui.filter === 'closed' ? closed : S.DB.advances.slice());
+    var list = S.searchAdvances(base, ui.query);
 
-    $('openList').innerHTML = open.map(function (a) {
-      var remaining = S.remaining(a);
-      var spent = S.spent(a);
-      var pct = S.percentUsed(a);
-      var width = Math.max(0, Math.min(100, pct));
-      return '<button type="button" class="adv-card" data-act="open-detail" data-id="' + a.id + '">' +
-        '<div class="adv-top">' +
-          '<span class="adv-no">عهدة رقم ' + esc(a.no) + '</span>' +
-          '<span class="adv-money' + (remaining < 0 ? ' neg' : '') + '">' + money(remaining) + '</span>' +
-        '</div>' +
-        '<div class="adv-top" style="margin-top:2px">' +
-          '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + (a.project ? ' · ' + esc(a.project) : '') + '</span>' +
-          '<span class="adv-sub">' + money(spent) + ' من ' + money(a.amount) + '</span>' +
-        '</div>' +
-        '<div class="mini-progress"><span class="' + (pct > 100 ? 'over' : '') + '" style="width:' + width + '%"></span></div>' +
-        '<div class="adv-sub">فتحت ' + dt(a.openedAt) + '</div>' +
-      '</button>';
-    }).join('');
-
-    $('openEmpty').hidden = open.length > 0;
-
-    var filtered = S.searchAdvances(closed, ui.closedQuery);
-    $('closedList').innerHTML = filtered.map(function (a) {
-      var remaining = S.remaining(a);
-      return '<div class="adv-row">' +
-        '<div class="adv-row-main">' +
-          '<div class="adv-row-title">' +
-            '<span class="adv-no">رقم ' + esc(a.no) + '</span>' +
-            '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + '</span>' +
-          '</div>' +
-          '<div class="adv-row-meta">' + dt(a.openedAt) + ' ← ' + dt(a.closedAt) + '</div>' +
-          '<div class="adv-row-money">المصروف ' + money(S.spent(a)) + ' · المتبقي ' +
-            '<span class="' + (remaining < 0 ? 'neg' : '') + '">' + money(remaining) + '</span></div>' +
-        '</div>' +
-        '<button type="button" class="btn btn-outline btn-sm" data-act="open-detail" data-id="' + a.id + '">عرض</button>' +
-      '</div>';
-    }).join('');
-
-    $('closedEmpty').hidden = filtered.length > 0;
-    if (!filtered.length && closed.length) {
-      $('closedEmpty').textContent = 'لا نتائج لهذا البحث.';
-    } else {
-      $('closedEmpty').textContent = 'لا توجد عهد مقفولة بعد.';
+    $('advBadge').textContent = list.length;
+    $('advList').innerHTML = list.map(advanceCard).join('');
+    $('advEmpty').hidden = list.length > 0;
+    if (!list.length) {
+      $('advEmpty').textContent = ui.query ? 'لا نتائج لهذا البحث.' :
+        (ui.filter === 'closed' ? 'لا توجد عهد مقفولة بعد.' :
+          (ui.filter === 'open' ? 'لا توجد عهد مفتوحة.' : 'لا توجد عهد بعد. اضغط «فتح عهدة جديدة» للبدء.'));
     }
+  }
+
+  function advanceCard(a) {
+    var isClosed = S.isClosed(a);
+    var remaining = S.remaining(a);
+    var spent = S.spent(a);
+    var pct = S.percentUsed(a);
+    var width = Math.max(0, Math.min(100, pct));
+    return '<button type="button" class="adv-card' + (isClosed ? ' adv-closed' : '') + '" data-act="open-detail" data-id="' + a.id + '">' +
+      '<div class="adv-top">' +
+        '<span class="adv-no">عهدة رقم ' + esc(a.no) + '</span>' +
+        '<span class="adv-money' + (remaining < 0 ? ' neg' : '') + '">' + money(remaining) + '</span>' +
+      '</div>' +
+      '<div class="adv-top" style="margin-top:2px">' +
+        '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + (a.project ? ' · ' + esc(a.project) : '') + '</span>' +
+        '<span class="adv-sub">' + money(spent) + ' من ' + money(a.amount) + '</span>' +
+      '</div>' +
+      '<div class="mini-progress"><span class="' + (pct > 100 ? 'over' : '') + '" style="width:' + width + '%"></span></div>' +
+      '<div class="adv-foot">' +
+        '<span class="status-tag ' + (isClosed ? 'closed' : 'open') + '">' + (isClosed ? 'مقفولة' : 'مفتوحة') + '</span>' +
+        '<span class="adv-sub">' + (isClosed ? ('قفلت ' + dt(a.closedAt)) : ('فتحت ' + dt(a.openedAt))) + '</span>' +
+      '</div>' +
+    '</button>';
   }
 
   /* ---------- rendering: detail ---------- */
@@ -307,27 +294,390 @@
 
   /* ---------- navigation ---------- */
 
-  function showHome() {
-    ui.view = 'home';
-    ui.detailId = null;
-    $('view-home').classList.add('active');
-    $('view-detail').classList.remove('active');
-    renderHome();
+  var VIEWS = ['auth', 'home', 'detail', 'capture', 'approvals', 'reports', 'settings', 'log'];
+
+  function showView(name) {
+    ui.view = name;
+    VIEWS.forEach(function (v) {
+      var el = $('view-' + v);
+      if (el) el.classList.toggle('active', v === name);
+    });
+    var tabFor = name === 'detail' ? 'home' : name;
+    var tabs = document.querySelectorAll('#tabbar .tab');
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === tabFor);
+    }
+    $('tabbar').hidden = (name === 'auth');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  function showDetail(id) {
-    ui.view = 'detail';
-    ui.detailId = id;
-    $('view-home').classList.remove('active');
-    $('view-detail').classList.add('active');
-    renderDetail();
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }
+  function showHome() { ui.detailId = null; showView('home'); renderHome(); }
+  function showDetail(id) { ui.detailId = id; showView('detail'); renderDetail(); }
+  function showCapture(advanceId) { ui.captureAdvanceId = advanceId || null; showView('capture'); renderCapture(); }
+  function showReports() { showView('reports'); renderReports(); }
+  function showApprovals() { showView('approvals'); renderApprovals(); }
+  function showSettings() { showView('settings'); renderSettings(); }
+  function showLog() { showView('log'); renderLog(); }
+  function showAuth() { showView('auth'); renderAuth(); }
 
   function refresh() {
     if (ui.view === 'detail') renderDetail();
+    if (ui.view === 'capture') renderCapture();
+    if (ui.view === 'reports') renderReports();
+    if (ui.view === 'settings') renderSettings();
+    if (ui.view === 'log') renderLog();
+    if (ui.view === 'approvals') renderApprovals();
     renderHome();
+  }
+
+  /* ---------- screen: تسجيل الدخول ---------- */
+
+  function renderAuth() {
+    var msg = $('authMsg');
+    if (msg) msg.textContent = '';
+  }
+
+  function wireAuth() {
+    function busy(on) {
+      ['btnSignIn', 'btnSignUp'].forEach(function (id) { var b = $(id); if (b) b.disabled = on; });
+    }
+    function fail(err) {
+      busy(false);
+      var msg = $('authMsg');
+      if (msg) msg.textContent = (err && err.message) ? err.message : 'تعذر الاتصال';
+    }
+    $('btnSignIn').addEventListener('click', function () {
+      var email = ($('authEmail').value || '').trim();
+      var pass = $('authPass').value || '';
+      var msg = $('authMsg');
+      if (!email || !pass) { if (msg) msg.textContent = 'اكتب البريد وكلمة السر'; return; }
+      busy(true);
+      if (msg) msg.textContent = 'جارٍ الدخول…';
+      Sync.signIn(email, pass).then(function () {
+        busy(false);
+        toast('تم تسجيل الدخول');
+        showHome();
+      }).catch(fail);
+    });
+    $('btnSignUp').addEventListener('click', function () {
+      var email = ($('authEmail').value || '').trim();
+      var pass = $('authPass').value || '';
+      var msg = $('authMsg');
+      if (!email || pass.length < 6) { if (msg) msg.textContent = 'اكتب بريداً وكلمة سر من ٦ أحرف على الأقل'; return; }
+      busy(true);
+      if (msg) msg.textContent = 'جارٍ إنشاء الحساب…';
+      Sync.signUp(email, pass).then(function () {
+        busy(false);
+        toast('تم إنشاء الحساب');
+        showHome();
+      }).catch(fail);
+    });
+    $('btnSkipAuth').addEventListener('click', function () {
+      ui.skippedAuth = true;
+      try { localStorage.setItem('ohda_skip_auth_v1', '1'); } catch (e) { /* private mode */ }
+      showHome();
+    });
+  }
+
+  /* ---------- screen: إضافة مصروف ---------- */
+
+  function renderCapture() {
+    var open = S.openAdvances();
+    if (!open.length) {
+      $('captureBody').innerHTML = '<div class="card"><p class="empty">لا توجد عهدة مفتوحة. افتح عهدة أولاً من الرئيسية.</p>' +
+        '<button type="button" class="btn btn-primary btn-block" data-act="go-home">الرئيسية</button></div>';
+      return;
+    }
+    var selected = ui.captureAdvanceId && S.advanceById(ui.captureAdvanceId) ? ui.captureAdvanceId : open[0].id;
+    var advance = S.advanceById(selected);
+
+    $('captureBody').innerHTML =
+      '<div class="card">' +
+        '<div class="card-head"><h2>على أي عهدة؟</h2></div>' +
+        '<div class="field"><select id="capAdvance">' + open.map(function (a) {
+          return '<option value="' + a.id + '"' + (a.id === selected ? ' selected' : '') + '>عهدة ' + esc(a.no) +
+            ' · ' + esc(a.recipient || 'بدون اسم') + ' · متبقي ' + money(S.remaining(a)) + '</option>';
+        }).join('') + '</select></div>' +
+        '<div class="row-line"><span>المتبقي في هذه العهدة</span><b id="capRemaining">' + money(S.remaining(advance)) + '</b></div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-head"><h2>المصروف</h2></div>' +
+        '<form id="captureForm" autocomplete="off">' +
+          '<div class="field"><label for="capAmount">المبلغ</label>' +
+            '<input type="text" id="capAmount" inputmode="decimal" placeholder="0" required /></div>' +
+          '<div class="field"><label for="capName">اسم الصنف أو البيان</label>' +
+            '<input type="text" id="capName" placeholder="مثال: حجاب هاوس المحله" required /></div>' +
+          '<div class="field"><label for="capCategory">التصنيف</label>' +
+            '<select id="capCategory">' + categoryOptions('أخرى') + '</select></div>' +
+          '<button type="submit" class="btn btn-primary btn-block">حفظ وإضافة أخرى</button>' +
+          '<button type="button" class="btn btn-outline btn-block" id="capSaveClose" style="margin-top:8px">حفظ والرجوع للعهدة</button>' +
+        '</form>' +
+      '</div>';
+
+    $('capAdvance').addEventListener('change', function () {
+      ui.captureAdvanceId = this.value;
+      var a = S.advanceById(this.value);
+      var rem = $('capRemaining');
+      if (a && rem) rem.textContent = money(S.remaining(a));
+    });
+    setTimeout(function () {
+      var el = $('capAmount');
+      if (el) el.focus();
+      var close = $('capSaveClose');
+      if (close) close.onclick = function () { saveCapture(false); };
+    }, 60);
+  }
+
+  function saveCapture(andStay) {
+    var advanceId = ($('capAdvance') || {}).value || ui.captureAdvanceId;
+    var advance = S.advanceById(advanceId);
+    if (!advance) { toast('اختر عهدة', true); return; }
+    var category = $('capCategory').value;
+    if (category === '__new') {
+      var name = window.prompt('اسم التصنيف الجديد');
+      if (!name) { $('capCategory').value = 'أخرى'; return; }
+      var added = S.addCategory(name);
+      if (!added.ok) { toast(added.error, true); return; }
+      category = added.category;
+    }
+    var result = S.addPurchase(advance.id, {
+      name: $('capName').value,
+      price: $('capAmount').value,
+      category: category
+    });
+    if (!result.ok) { toast(result.error, true); return; }
+    vibrate();
+    toast('تم خصم ' + money(result.purchase.price) + ' من العهدة');
+    if (andStay) {
+      $('capAmount').value = '';
+      $('capName').value = '';
+      var rem = $('capRemaining');
+      if (rem) rem.textContent = money(S.remaining(advance));
+      $('capAmount').focus();
+      renderHome();
+    } else {
+      showDetail(advance.id);
+    }
+  }
+
+  /* ---------- screen: الموافقات ---------- */
+
+  function renderApprovals() {
+    var closed = S.closedAdvances();
+    var open = S.openAdvances();
+    var html = '';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>ما معنى هذه الشاشة؟</h2></div>' +
+      '<p class="hint" style="text-align:right">الموافقات تصبح لها معنى عندما يفتح شخص عهدة ويكون لشخص آخر دور المراجعة قبل القفل. ' +
+      'الآن كل العهد باسم حسابك، فأنت من يفتح ويقفل. عندما نضيف دور المراجع (صاحب العمل يراجع ويسدد، والحامل يسجل) ستظهر هنا طلبات القفل بانتظارك.</p>' +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>جاهزة للمراجعة</h2><span class="badge badge-muted">' + closed.length + '</span></div>' +
+      (closed.length ? closed.slice(0, 5).map(function (a) {
+        return '<div class="adv-row">' +
+          '<div class="adv-row-main">' +
+            '<div class="adv-row-title"><span class="adv-no">رقم ' + esc(a.no) + '</span>' +
+              '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + '</span></div>' +
+            '<div class="adv-row-meta">قفلت ' + dt(a.closedAt) + ' · مصروف ' + money(S.spent(a)) + '</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-act="open-detail" data-id="' + a.id + '">عرض</button>' +
+        '</div>';
+      }).join('') : '<p class="empty">لا توجد عهد مقفولة بعد.</p>') +
+      '</div>';
+
+    if (open.length) {
+      html += '<div class="card">' +
+        '<div class="card-head"><h2>عهد مفتوحة</h2><span class="badge">' + open.length + '</span></div>' +
+        open.slice(0, 5).map(function (a) {
+          return '<div class="adv-row">' +
+            '<div class="adv-row-main">' +
+              '<div class="adv-row-title"><span class="adv-no">رقم ' + esc(a.no) + '</span>' +
+                '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + '</span></div>' +
+              '<div class="adv-row-meta">متبقي ' + money(S.remaining(a)) + ' من ' + money(a.amount) + '</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-outline btn-sm" data-act="open-detail" data-id="' + a.id + '">عرض</button>' +
+          '</div>';
+        }).join('') +
+        '</div>';
+    }
+
+    $('approvalsBody').innerHTML = html;
+  }
+
+  /* ---------- screen: التقارير ---------- */
+
+  function renderReports() {
+    var totals = S.totals();
+    var byCategory = {};
+    var byMonth = {};
+    var byAdvance = [];
+
+    S.DB.advances.forEach(function (a) {
+      var spent = S.spent(a);
+      if (spent > 0) byAdvance.push({ no: a.no, recipient: a.recipient, spent: spent, amount: a.amount });
+      (a.purchases || []).forEach(function (p) {
+        var c = p.category || 'أخرى';
+        byCategory[c] = (byCategory[c] || 0) + S.num(p.price, 0);
+        var d = new Date(p.createdAt);
+        if (!isNaN(d.getTime())) {
+          var key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+          byMonth[key] = (byMonth[key] || 0) + S.num(p.price, 0);
+        }
+      });
+    });
+
+    var cats = Object.keys(byCategory).map(function (k) { return { k: k, v: byCategory[k] }; })
+      .sort(function (a, b) { return b.v - a.v; });
+    var maxCat = cats.length ? cats[0].v : 0;
+
+    var months = Object.keys(byMonth).sort().slice(-6);
+    var maxMonth = months.reduce(function (m, k) { return Math.max(m, byMonth[k]); }, 0);
+
+    byAdvance.sort(function (a, b) { return b.spent - a.spent; });
+
+    var html = '';
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>الإجمالي</h2></div>' +
+      '<div class="stat-strip">' +
+        '<div class="stat"><span class="stat-num">' + totals.purchases + '</span><span class="stat-lbl">صنف مسجل</span></div>' +
+        '<div class="stat"><span class="stat-num">' + money(totals.openSpent) + '</span><span class="stat-lbl">مصروف العهد المفتوحة</span></div>' +
+        '<div class="stat"><span class="stat-num' + (totals.openRemaining < 0 ? ' neg' : '') + '">' + money(totals.openRemaining) + '</span><span class="stat-lbl">المتبقي</span></div>' +
+      '</div>' +
+      '<div class="row-line"><span>عهد مفتوحة</span><b>' + totals.openCount + '</b></div>' +
+      '<div class="row-line"><span>عهد مقفولة</span><b>' + totals.closedCount + '</b></div>' +
+      '<div class="row-line"><span>إجمالي المبالغ المفتوحة</span><b>' + money(totals.openAmount) + '</b></div>' +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>المصروف حسب التصنيف</h2></div>' +
+      (cats.length ? cats.map(function (c) {
+        var w = maxCat ? Math.round((c.v / maxCat) * 100) : 0;
+        return '<div class="bar-row"><span class="bar-lbl">' + esc(c.k) + '</span>' +
+          '<span class="bar"><span style="width:' + w + '%"></span></span>' +
+          '<span class="bar-val">' + money(c.v) + '</span></div>';
+      }).join('') : '<p class="empty">لا توجد مصروفات بعد.</p>') +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>المصروف حسب الشهر</h2></div>' +
+      (months.length ? months.map(function (k) {
+        var w = maxMonth ? Math.round((byMonth[k] / maxMonth) * 100) : 0;
+        return '<div class="bar-row"><span class="bar-lbl">' + k + '</span>' +
+          '<span class="bar"><span style="width:' + w + '%"></span></span>' +
+          '<span class="bar-val">' + money(byMonth[k]) + '</span></div>';
+      }).join('') : '<p class="empty">لا توجد مصروفات بعد.</p>') +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>أعلى العهد صرفاً</h2></div>' +
+      (byAdvance.length ? byAdvance.slice(0, 5).map(function (a) {
+        return '<div class="adv-row"><div class="adv-row-main">' +
+          '<div class="adv-row-title"><span class="adv-no">رقم ' + esc(a.no) + '</span>' +
+            '<span class="adv-who">' + esc(a.recipient || 'بدون اسم') + '</span></div>' +
+          '<div class="adv-row-meta">مصروف ' + money(a.spent) + ' من ' + money(a.amount) + '</div>' +
+          '</div></div>';
+      }).join('') : '<p class="empty">لا توجد مصروفات بعد.</p>') +
+      '</div>';
+
+    $('reportsBody').innerHTML = html;
+  }
+
+  /* ---------- screen: الإعدادات ---------- */
+
+  function renderSettings() {
+    var s = S.DB.settings;
+    var session = window.Sync ? Sync.session() : null;
+    var html = '';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>الحساب والمزامنة</h2></div>' +
+      (session
+        ? '<div class="row-line"><span>مسجل باسم</span><b dir="ltr">' + esc(session.email || '') + '</b></div>' +
+          '<div class="row-line"><span>الحالة</span><b>' + esc(Sync.statusText()) + '</b></div>' +
+          '<div class="row-line"><span>آخر مزامنة</span><b>' + esc(fmtWhen(Sync.lastSyncAt()) || 'لم تتم بعد') + '</b></div>' +
+          '<button type="button" class="btn btn-primary btn-block" id="setSyncNow" style="margin-top:8px">مزامنة الآن</button>' +
+          '<button type="button" class="btn btn-outline btn-block" id="setSignOut" style="margin-top:8px">تسجيل الخروج</button>'
+        : '<p class="hint" style="text-align:right">التطبيق يعمل بدون حساب. سجّل الدخول لتظهر نفس العهد على جهاز آخر.</p>' +
+          '<button type="button" class="btn btn-primary btn-block" id="setSignIn">تسجيل الدخول</button>') +
+      '<p class="hint" id="setSyncMsg" style="text-align:center;min-height:16px"></p>' +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>بيانات المحضر</h2></div>' +
+      '<div class="field"><label for="setCompany">اسم الشركة أو المكتب (يظهر أعلى المحضر)</label>' +
+        '<input type="text" id="setCompany" value="' + esc(s.companyName) + '" /></div>' +
+      '<div class="field"><label for="setFooter">ملاحظة أسفل المحضر (اختياري)</label>' +
+        '<input type="text" id="setFooter" value="' + esc(s.footerNote) + '" /></div>' +
+      '<button type="button" class="btn btn-primary btn-block" id="saveSettings">حفظ</button>' +
+      '</div>';
+
+    html += '<div class="card">' +
+      '<div class="card-head"><h2>البيانات</h2></div>' +
+      '<button type="button" class="btn btn-outline btn-block" data-act="import-excel" style="margin-bottom:8px">استيراد عهد من التطبيق القديم (Excel)</button>' +
+      '<div class="grid-2">' +
+        '<button type="button" class="btn btn-outline" data-act="export-json">تصدير نسخة JSON</button>' +
+        '<button type="button" class="btn btn-outline" data-act="import-json">استعادة نسخة JSON</button>' +
+      '</div>' +
+      '<button type="button" class="btn btn-outline btn-block" id="setOpenLog" style="margin-top:8px">سجل التغييرات</button>' +
+      '</div>';
+
+    html += '<p class="hint" style="text-align:center">عهدة 1.1.0</p>';
+
+    $('settingsBody').innerHTML = html;
+
+    setTimeout(function () {
+      var btn = $('saveSettings');
+      if (btn) btn.onclick = function () {
+        var result = S.saveSettings({ companyName: $('setCompany').value, footerNote: $('setFooter').value });
+        if (!result.ok) { toast('تعذر الحفظ', true); return; }
+        toast('تم حفظ الإعدادات');
+        renderHome();
+      };
+      var si = $('setSignIn');
+      if (si) si.onclick = showAuth;
+      var sn = $('setSyncNow');
+      if (sn) sn.onclick = function () {
+        sn.disabled = true;
+        var msg = $('setSyncMsg');
+        if (msg) msg.textContent = 'جارٍ المزامنة…';
+        Sync.syncNow().then(function () { sn.disabled = false; renderSettings(); });
+      };
+      var so = $('setSignOut');
+      if (so) so.onclick = function () {
+        Sync.signOut();
+        toast('تم تسجيل الخروج');
+        renderSettings();
+      };
+      var lg = $('setOpenLog');
+      if (lg) lg.onclick = showLog;
+    }, 30);
+  }
+
+  function fmtWhen(isoStr) {
+    if (!isoStr) return '';
+    var d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + '  ' + p(d.getDate()) + '/' + (d.getMonth() + 1);
+  }
+
+  /* ---------- screen: سجل التغييرات ---------- */
+
+  function renderLog() {
+    var entries = S.logEntries ? S.logEntries() : [];
+    var html = '<div class="card">' +
+      '<div class="card-head"><h2>آخر التغييرات</h2><span class="badge badge-muted">' + entries.length + '</span></div>' +
+      (entries.length ? entries.map(function (e) {
+        return '<div class="log-row">' +
+          '<span class="log-act ' + (e.action === 'حذف' ? 'del' : '') + '">' + esc(e.action) + '</span>' +
+          '<span class="log-main">' + esc(e.label) + '</span>' +
+          '<span class="log-time">' + esc(dt(e.at)) + '</span>' +
+        '</div>';
+      }).join('') : '<p class="empty">لا توجد تغييرات مسجلة بعد.</p>') +
+      '</div>';
+    $('logBody').innerHTML = html;
   }
 
   /* ---------- new advance ---------- */
@@ -848,48 +1198,6 @@
 
   /* ---------- settings ---------- */
 
-  function openSettingsSheet() {
-    var s = S.DB.settings;
-    openSheet(
-      sheetHead('الإعدادات') +
-      '<div class="sheet-card">' +
-        '<div class="field">' +
-          '<label for="setCompany">اسم الشركة أو المكتب (يظهر أعلى المحضر)</label>' +
-          '<input type="text" id="setCompany" value="' + esc(s.companyName) + '" />' +
-        '</div>' +
-        '<div class="field">' +
-          '<label for="setFooter">ملاحظة أسفل المحضر (اختياري)</label>' +
-          '<input type="text" id="setFooter" value="' + esc(s.footerNote) + '" />' +
-        '</div>' +
-        '<button type="button" class="btn btn-primary btn-block" id="saveSettings">حفظ</button>' +
-      '</div>' +
-      '<div class="sheet-card">' +
-        '<div class="card-head"><h2>البيانات</h2></div>' +
-        '<button type="button" class="btn btn-outline btn-block" data-act="import-excel" style="margin-bottom:8px">استيراد عهد من التطبيق القديم (Excel)</button>' +
-        '<div class="grid-2">' +
-          '<button type="button" class="btn btn-outline" data-act="export-json">تصدير نسخة JSON</button>' +
-          '<button type="button" class="btn btn-outline" data-act="import-json">استعادة نسخة JSON</button>' +
-        '</div>' +
-      '</div>' +
-      '<p class="hint" style="text-align:center">عهدة 1.0.0</p>'
-    );
-
-    setTimeout(function () {
-      var btn = $('saveSettings');
-      if (!btn) return;
-      btn.onclick = function () {
-        var result = S.saveSettings({
-          companyName: $('setCompany').value,
-          footerNote: $('setFooter').value
-        });
-        if (!result.ok) { toast('تعذر الحفظ', true); return; }
-        closeSheet();
-        renderHome();
-        toast('تم حفظ الإعدادات');
-      };
-    }, 40);
-  }
-
   async function exportBackup() {
     var payload = S.backupObject();
     var text = JSON.stringify(payload, null, 2);
@@ -929,6 +1237,7 @@
 
     switch (act) {
       case 'open-detail': showDetail(id); break;
+      case 'go-home': showHome(); break;
       case 'close-sheet': closeSheet(); break;
       case 'edit-purchase': editPurchaseSheet(id); break;
       case 'del-purchase': {
@@ -944,6 +1253,7 @@
       }
       case 'close-advance': closeAdvanceFlow(); break;
       case 'delete-advance': deleteAdvanceFlow(); break;
+      case 'save-capture-close': saveCapture(false); break;
       case 'print': printReceipt(); break;
       case 'excel': exportExcel(); break;
       case 'whatsapp': shareWhatsApp(); break;
@@ -963,6 +1273,9 @@
     } else if (form.id === 'addPurchaseForm') {
       event.preventDefault();
       submitPurchase(form);
+    } else if (form.id === 'captureForm') {
+      event.preventDefault();
+      saveCapture(true);
     } else if (form.id === 'editPurchaseForm') {
       event.preventDefault();
       submitEditPurchase(form);
@@ -972,12 +1285,38 @@
   document.addEventListener('DOMContentLoaded', function () {
     $('btnOpenAdvance').addEventListener('click', openNewAdvanceSheet);
     $('btnBack').addEventListener('click', showHome);
-    $('btnSettings').addEventListener('click', openSettingsSheet);
+    $('btnCaptureBack').addEventListener('click', function () {
+      if (ui.detailId && S.advanceById(ui.detailId)) showDetail(ui.detailId); else showHome();
+    });
+    $('btnLogBack').addEventListener('click', showSettings);
 
-    $('closedSearch').addEventListener('input', function () {
-      ui.closedQuery = this.value;
+    $('advSearch').addEventListener('input', function () {
+      ui.query = this.value;
       renderHome();
     });
+
+    var filterBtns = document.querySelectorAll('#advFilter .chip-btn');
+    for (var fi = 0; fi < filterBtns.length; fi++) {
+      filterBtns[fi].addEventListener('click', function () {
+        ui.filter = this.getAttribute('data-filter');
+        for (var k = 0; k < filterBtns.length; k++) filterBtns[k].classList.toggle('active', filterBtns[k] === this);
+        renderHome();
+      });
+    }
+
+    var tabs = document.querySelectorAll('#tabbar .tab');
+    for (var ti = 0; ti < tabs.length; ti++) {
+      tabs[ti].addEventListener('click', function () {
+        var target = this.getAttribute('data-tab');
+        if (target === 'home') showHome();
+        else if (target === 'capture') showCapture(ui.detailId);
+        else if (target === 'reports') showReports();
+        else if (target === 'approvals') showApprovals();
+        else if (target === 'settings') showSettings();
+      });
+    }
+
+    $('syncPill').addEventListener('click', showSettings);
 
     $('overlay').addEventListener('click', function (event) {
       if (event.target === this) closeSheet();
@@ -993,8 +1332,17 @@
       this.value = '';
     });
 
+    document.addEventListener('ohda-synced', function () { refresh(); });
+
     S.load();
-    showHome();
+    if (window.Sync) Sync.init();
+    wireAuth();
+
+    var skipped = false;
+    try { skipped = localStorage.getItem('ohda_skip_auth_v1') === '1'; } catch (e) { skipped = false; }
+    ui.skippedAuth = skipped;
+
+    if (Sync.session() || skipped) showHome(); else showAuth();
 
     if ('serviceWorker' in navigator && !isNative() && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('sw.js').catch(function () {});
